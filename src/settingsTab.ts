@@ -23,7 +23,6 @@ import {
   type MetadataToolSettings,
   MODEL_OPTION_LABELS,
   PROMPT_MAX_LENGTH,
-  requiresChoice,
   TRUNCATE_METHOD_LABELS,
   WRITE_POLICY_LABELS,
 } from "./settings";
@@ -208,15 +207,17 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     };
   }
 
+  // Takes the descriptor's choice part whole, so the row's key and the rule
+  // its text states cannot come from two different fields.
   private choices(
     label: string,
-    field: MetadataField,
-    key: ChoiceValuesKey,
+    choice: NonNullable<FieldDescriptor["choice"]>,
     disabled?: () => boolean,
   ) {
+    const key: ChoiceValuesKey = choice.valuesKey;
     return {
       name: `${label} values`,
-      desc: requiresChoice(field)
+      desc: !choice.allowsNone
         ? `The values ${label.toLowerCase()} may take, separated by commas. The model must pick one; when it names none from the list, nothing is written and the run says so. An existing value off the list is never replaced.`
         : `The values ${label.toLowerCase()} may take, separated by commas. The model picks one or none; anything else it returns is not written. An existing value off the list is never replaced.`,
       control: {
@@ -265,9 +266,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           control: { type: "toggle" as const, key: d.enableKey },
         },
         this.fieldName(d.label, d.nameKey, disabled),
-        ...(d.choice
-          ? [this.choices(d.label, field, d.choice.valuesKey, disabled)]
-          : []),
+        ...(d.choice ? [this.choices(d.label, d.choice, disabled)] : []),
         this.prompt(d.label, d.promptKey, disabled),
       ],
     };
