@@ -42,7 +42,7 @@ import { buildPrompt } from "../src/prompt";
 import {
   DEFAULT_SETTINGS,
   enabledFields,
-  FIELD_ENABLE_KEY,
+  FIELDS,
   METADATA_FIELDS,
   type MetadataToolSettings,
   MODEL_OPTION_LABELS,
@@ -150,7 +150,7 @@ function withFields(
   if (names.length === 0) fail("--fields names no field");
   const out = { ...settings };
   for (const field of METADATA_FIELDS) {
-    out[FIELD_ENABLE_KEY[field]] = names.includes(field);
+    out[FIELDS[field].enableKey] = names.includes(field);
   }
   return out;
 }

@@ -1,8 +1,7 @@
 import {
   choiceValues,
   enabledFields,
-  FIELD_LABEL,
-  FIELD_PROMPT_KEY,
+  FIELDS,
   METADATA_FIELDS,
   type MetadataToolSettings,
   requiresChoice,
@@ -35,7 +34,7 @@ export function buildPrompt(
   const sections: string[] = [];
   for (const field of METADATA_FIELDS) {
     if (!fields.has(field)) continue;
-    let section = `${FIELD_LABEL[field]}: ${settings[FIELD_PROMPT_KEY[field]]}`;
+    let section = `${FIELDS[field].label}: ${settings[FIELDS[field].promptKey]}`;
     // The tool schema enforces the list; saying it here lets the model weigh
     // "none" as an answer rather than discover it as a constraint.
     const values = choiceValues(settings, field);

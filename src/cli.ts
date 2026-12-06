@@ -15,7 +15,7 @@ import {
 } from "./metadata";
 import {
   anyFieldEnabled,
-  FIELD_NAME_KEY,
+  FIELDS,
   type FieldValues,
   METADATA_FIELDS,
   type MetadataConfig,
@@ -245,7 +245,7 @@ function fieldsFrom(
   return Object.fromEntries(
     METADATA_FIELDS.map((field) => [
       field,
-      fm[settings[FIELD_NAME_KEY[field]]],
+      fm[settings[FIELDS[field].nameKey]],
     ]),
   );
 }

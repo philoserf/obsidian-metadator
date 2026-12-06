@@ -4,7 +4,7 @@ import {
   type ChoiceSettings,
   choiceValues,
   enabledFields,
-  FIELD_SCHEMA_DESCRIPTION,
+  FIELDS,
   type FieldValues,
   METADATA_FIELDS,
   type MetadataConfig,
@@ -185,7 +185,7 @@ export function buildToolSchema(
     const values = choiceValues(settings, field);
     properties[field] = {
       type: "string",
-      description: FIELD_SCHEMA_DESCRIPTION[field],
+      description: FIELDS[field].schemaDescription,
       ...(values && {
         enum: requiresChoice(field) ? [...values] : [...values, NO_CHOICE],
       }),
