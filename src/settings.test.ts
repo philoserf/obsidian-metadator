@@ -66,6 +66,8 @@ describe("DEFAULT_SETTINGS satisfies its own validators", () => {
 
   test("the default model is a well-formed model id", () => {
     expect(isModelId(DEFAULT_SETTINGS.anthropicModel)).toBe(true);
+    // Kept as the default by the comparison recorded on #339 (#344).
+    expect(DEFAULT_SETTINGS.anthropicModel).toBe("claude-sonnet-5");
   });
 });
 

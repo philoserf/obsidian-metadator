@@ -147,8 +147,10 @@ describe("generateMetadata integration", () => {
   // site must send each family's own effort, with debug logging on too, where
   // the call options are spread (#342).
   test.each([
-    ["claude-sonnet-5", undefined],
+    ["claude-sonnet-5", { effort: "low" }],
     ["claude-fable-5-1", { effort: "low" }],
+    // Sends none, so a call site that hard-coded an effort would fail here.
+    ["claude-haiku-4-5", undefined],
   ])("sends %s its family's own effort", async (model, expected) => {
     mockCreate.mockResolvedValueOnce(
       toolUseResponse({ description: "d", title: "t" }),
