@@ -270,7 +270,9 @@ export function migrateSettings(loaded: unknown): MigrationResult {
   // Each field's settings, read through its descriptor (#356). The same rules
   // for every field: names trimmed (the one place both a load and a settings
   // edit pass through, so " title " cannot become a malformed YAML key, #186),
-  // prompts non-empty and bounded, choice lists cleaned.
+  // prompts non-empty and bounded, choice lists cleaned. The cast claims every
+  // per-field key before the loop has written it; the key-order tests are
+  // what check that it does.
   const fieldSettings = {} as Pick<MetadataToolSettings, FieldSettingKey>;
   for (const field of METADATA_FIELDS) {
     const d = FIELDS[field];
@@ -300,7 +302,7 @@ export function migrateSettings(loaded: unknown): MigrationResult {
     }
   }
 
-  const normalized: MetadataToolSettings = {
+  const assembled: MetadataToolSettings = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     anthropicApiKeySecret: readString(
       migrated.anthropicApiKeySecret,
@@ -329,6 +331,15 @@ export function migrateSettings(loaded: unknown): MigrationResult {
       : DEFAULT_SETTINGS.truncateMethod,
     ...fieldSettings,
   };
+  // data.json is saved from this object, so its key order is the file's
+  // layout. Taken from DEFAULT_SETTINGS rather than from how it was assembled,
+  // so a change here never makes every device re-save a reordered file.
+  const normalized = Object.fromEntries(
+    Object.keys(DEFAULT_SETTINGS).map((key) => [
+      key,
+      assembled[key as keyof MetadataToolSettings],
+    ]),
+  ) as unknown as MetadataToolSettings;
 
   // All reset together. It is the only rule that is order-independent and
   // cannot itself produce a new collision, since the defaults are distinct by

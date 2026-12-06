@@ -725,3 +725,20 @@ describe("every field is normalized alike", () => {
     });
   }
 });
+
+// data.json is saved from this object, so its key order is the file's layout.
+// Kept to DEFAULT_SETTINGS' order, so a refactor of how the object is built
+// cannot make every device re-save a reordered file; the same list also
+// fails if any key is missing (#356).
+describe("normalized settings keep DEFAULT_SETTINGS' keys and order", () => {
+  test("from an empty bag", () => {
+    expect(Object.keys(ok({}))).toEqual(Object.keys(DEFAULT_SETTINGS));
+  });
+
+  test("from a full bag in another order", () => {
+    const reversed = Object.fromEntries(
+      Object.entries(DEFAULT_SETTINGS).reverse(),
+    );
+    expect(Object.keys(ok(reversed))).toEqual(Object.keys(DEFAULT_SETTINGS));
+  });
+});
