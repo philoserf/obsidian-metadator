@@ -64,6 +64,23 @@ describe("prepareContent", () => {
     const raw = "---\nkind: reference\n---\none two three four five six";
     expect(prepareContent(raw, 3, "head_only")).toBe("one two three...");
   });
+
+  // One case per method, each with an output only its own strategy produces,
+  // so a swapped entry in the dispatch table fails here (#360).
+  test("head_tail keeps the start and the end around an ellipsis", () => {
+    const raw = "one two three four five six seven eight nine ten";
+    expect(prepareContent(raw, 5, "head_tail")).toBe(
+      "one two three four\n...\nten",
+    );
+  });
+
+  test("heading sends an outline, then as much body as fits", () => {
+    const raw =
+      "# Alpha\nFirst section text.\n\n# Beta\nSecond section text with several more words in it.\n\nA closing paragraph that only the body would carry.";
+    expect(prepareContent(raw, 25, "heading")).toBe(
+      "Outline: \n# Alpha\nFirst section text.\n# Beta\nSecond section text with several more words in it.\n\nBody: \nA closing paragraph...",
+    );
+  });
 });
 
 // The one place truncateContent becomes a limit, shared by the plugin and
