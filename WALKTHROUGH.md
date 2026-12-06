@@ -24,12 +24,13 @@ loads. There are two entry points and they share everything below the UI:
 There is no folder or bulk run; that went in 5.0.0 too. This walkthrough follows the
 single-note path first, end to end, then the CLI shell that reuses it.
 
-Every layer below the shells walks one declaration of the fields, `METADATA_FIELDS` in
-`settings.ts`, instead of naming `description` and `title` itself. That is why a third
-field, and a field of a different sort, arrived without new logic in the prompt, the
-schema, validation or the write plan, and why the fourth, `kind`, needed new logic only
-for the one way it differs from `eyebrow`. Read `THEORY.md`
-alongside it for _why_ the code is shaped this way; this document is _how it runs_.
+Every layer below the shells walks one declaration of the fields, `FIELDS` in
+`settings.ts`, a descriptor per field, instead of naming `description` and `title`
+itself. That is why a third field, and a field of a different sort, arrived without new
+logic in the prompt, the schema, validation or the write plan, and why the fourth,
+`kind`, needed new logic only for the one way it differs from `eyebrow`. Read
+`THEORY.md` alongside it for _why_ the code is shaped this way; this document is _how
+it runs_.
 
 ## Architecture
 
@@ -55,8 +56,8 @@ Each entry point is a thin UI shell over a headless core. The shells own every
     +-- adapters/claude.ts      the only module allowed to import the SDK
     +-- adapters/frontmatter.ts the only module that writes to a note
 
-  settings.ts                 METADATA_FIELDS and each field's keys, read by
-                              every layer above
+  settings.ts                 FIELDS, one descriptor per field, and
+                              METADATA_FIELDS, its keys; read by every layer above
 ```
 
 ## Startup
@@ -69,7 +70,7 @@ in-flight locks, so a reload starts with none held. The CLI pair shares `this.cl
 a `CliRuns` the plugin owns, which is how a run started by one call is found by the
 next (see The CLI path).
 
-`src/main.ts` — `MetadataToolPlugin.onload`
+`src/main.ts` — `MetadatorPlugin.onload`
 
 ```ts
   override async onload(): Promise<void> {
@@ -80,16 +81,24 @@ next (see The CLI path).
       id: "generate-metadata",
       name: "Generate metadata for current note",
       callback: async () => {
-        await generateMetadata(this.app, this.config(), {
+        await runCommand(this.app, this.config(), {
           signal: this.runController.signal,
         });
       },
     });
+    ...
+    this.settingTab = new MetadatorSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
+  }
+```
 
-    // For automation driving Obsidian through its CLI, whose `command id=` acts
-    // on the active note and prints nothing. One file per call. The CLI stops
-    // waiting long before a generation finishes, so this starts the run and
-    // `metadator:result` reads it back (#323).
+Between the command and the settings tab sit the two CLI handlers. Each is registered
+with a name, a line of help, its parameters, and a function whose return value is what
+the CLI prints.
+
+`src/main.ts` — `MetadatorPlugin.onload`
+
+```ts
     this.registerCliHandler(
       "metadator:generate",
       "Start generating metadata for one note; prints a run id, or the result when no API call is needed",
@@ -113,23 +122,8 @@ next (see The CLI path).
           this.runController.signal,
         ),
     );
-
-    this.registerCliHandler(
-      "metadator:result",
-      "Print a started run's result as JSON, or that it is still running",
-      {
-        id: {
-          value: "<id>",
-          description: "Run id printed by metadator:generate",
-          required: true,
-        },
-      },
+    ...
       (params) => readResult(params, this.cliRuns),
-    );
-
-    this.settingTab = new MetadataToolSettingTab(this.app, this);
-    this.addSettingTab(this.settingTab);
-  }
 ```
 
 The setting tab is kept in a field rather than handed straight to `addSettingTab`,
@@ -143,7 +137,7 @@ _ID_ of a keychain secret, never the key, so nothing that writes `data.json` can
 write the key. The read is not cached because the key can change in Settings →
 Keychain without these settings changing at all.
 
-`src/main.ts` — `MetadataToolPlugin.config`
+`src/main.ts` — `MetadatorPlugin.config`
 
 ```ts
   config(): MetadataConfig {
@@ -159,7 +153,7 @@ An unset ID or a missing secret resolves to `""`, which the headless core alread
 reports as `no_api_key`, so a device that has the secret's name but not its value
 gets the same sentence as one with no key configured. Every function below
 `main.ts` that needs the key takes a `MetadataConfig`; the persisted type,
-`MetadataToolSettings`, has no field to put it in.
+`MetadatorSettings`, has no field to put it in.
 
 ## The single-note path
 
@@ -174,10 +168,10 @@ to ask for, and that is a fact about the settings, not the note.
 `shouldGenerate` would refuse too, but as `already_populated`, which sends the user
 looking at a note that is fine.
 
-`src/singleNote.ts` — `generateMetadata`
+`src/singleNote.ts` — `runCommand`
 
 ```ts
-export async function generateMetadata(
+export async function runCommand(
   app: App,
   settings: MetadataConfig,
   opts: InteractiveGenerateOptions = {},
@@ -195,30 +189,26 @@ export async function generateMetadata(
     new Notice("Please open a file first");
     return;
   }
+```
 
-  // The "not markdown" and "no API key" guards are gone from here: they were
-  // duplicated with generateMetadataForFile five lines later, purely so this
-  // path could word them itself. With typed reasons the wrapper renders them
-  // from the result instead. Only the no-file guard stays, because there is no
-  // file to pass.
-  const notice = new Notice("Generating metadata...", 0);
-  let result: Awaited<ReturnType<typeof generateMetadataForFile>>;
-  try {
-    result = await generateMetadataForFile(app, file, settings, {
-      signal: opts.signal,
-    });
-  } finally {
-    notice.hide();
-  }
+Then the call, under a "Generating metadata..." notice that stays up until it returns,
+and one notice for the outcome. The command never passes `dryRun`, and the overloads
+on `generateMetadataForFile` (below) make that visible in the type: `result` here can
+only be `changed`, `skipped` or `error`, never a preview. A failure is shown and then
+logged as `generation_failed`. `errorFields` turns whatever was thrown into the
+record's message, name and stack, leaving the last two out for a thrown value that is
+not an `Error`.
 
+`src/singleNote.ts` — `runCommand`
+
+```ts
   if (result.kind === "changed") {
     new Notice("Metadata updated successfully");
     return;
   }
 
   if (result.kind === "skipped") {
-    const message = skipNotice(result.reason);
-    if (message) new Notice(message);
+    new Notice(skipNotice(result.reason));
     return;
   }
 
@@ -228,29 +218,22 @@ export async function generateMetadata(
     file: file.path,
     errorKind:
       result.error instanceof ClaudeApiError ? result.error.kind : "unknown",
-    errorMessage:
-      result.error instanceof Error
-        ? result.error.message
-        : String(result.error),
-    errorName: result.error instanceof Error ? result.error.name : undefined,
-    errorStack: result.error instanceof Error ? result.error.stack : undefined,
+    ...errorFields(result.error),
   });
 }
 ```
 
-The command never passes `dryRun`, and the overloads on `generateMetadataForFile`
-(below) make that visible in the type: `result` here can only be `changed`, `skipped`
-or `error`, never a preview.
-
-The skip reasons are a closed union, so every outcome gets a sentence and the
-compiler catches a new member with no copy. Two of them matter more than the
-others: `nothing_written` is the only skip that follows a **billed** call, and
-`locked` the only one meaning "try again in a minute".
+The skip reasons are a closed union, and `skipNotice` returns a sentence for every one
+of them, so the compiler catches a new member with no copy. Three of them matter more
+than the others. `nothing_written` and `unchanged` are the skips that follow a
+**billed** call, the first for an answer with nothing usable in it and the second for
+an answer the note already holds, and `locked` is the only one meaning "try again in a
+minute".
 
 `src/singleNote.ts` — `skipNotice`
 
 ```ts
-function skipNotice(reason: SkipReason): string | undefined {
+function skipNotice(reason: SkipReason): string {
   switch (reason) {
     case "not_markdown":
       return "Current file is not a markdown file";
@@ -263,9 +246,11 @@ function skipNotice(reason: SkipReason): string | undefined {
     case "locked":
       return "Already generating metadata for this note";
     case "nothing_written":
-      // The only skip that follows a billed call, so it says so rather than
-      // sharing the quiet "nothing to do" wording.
+      // This and "unchanged" are the skips that follow a billed call, so both
+      // say so rather than sharing the quiet "nothing to do" wording.
       return "The model returned nothing usable, so nothing was written. The request was still billed.";
+    case "unchanged":
+      return "The model's answer is what the note already holds, so nothing was written. The request was still billed.";
   }
 }
 ```
@@ -312,18 +297,14 @@ handler returns and a thrown error would reach the caller as nothing.
 file contents, through `resolveTarget`: fields switched on, a path given, a file at it.
 Then it asks `skipBeforeCall`, the same function `generateMetadataForFile` opens with,
 whether the core would skip before any API call. When either says no, the final JSON
-is printed at once and no run starts. Otherwise a run starts under a fresh id, and the
-handler prints `{"status":"started","id","file"}`.
+is printed at once and no run starts. Otherwise `CliRuns` starts the run and hands
+back its id, and the handler prints `{"status":"started","id","file"}`.
 
 `src/cli.ts` — `startGenerate`
 
 ```ts
 export function startGenerate(
-  app: App,
-  settings: MetadataConfig,
-  params: CliData,
-  runs: CliRuns,
-  signal?: AbortSignal,
+  ...
 ): string {
   const target = resolveTarget(app, settings, params);
   if (!target.ok) return JSON.stringify(target.out);
@@ -332,7 +313,7 @@ export function startGenerate(
   if (skip) {
     // Nothing was written, so the cache is as current as the disk, and
     // reading it keeps this answer synchronous. A dry run's skip carries no
-    // fields, as generate's does not.
+    // fields, as runCliGenerate's does not.
     const out: CliOutput = {
       status: "skipped",
       file: file.path,
@@ -343,16 +324,16 @@ export function startGenerate(
     };
     return JSON.stringify(out);
   }
-  const id = newRequestId();
-  runs.start(id, generate(app, settings, params, signal));
+  const id = runs.start(runCliGenerate(app, settings, params, signal));
   const started: StartOutput = { status: "started", id, file: file.path };
   return JSON.stringify(started);
 }
 ```
 
-An immediate skip reads the note's fields from the metadata cache, not from disk.
-Nothing was written, so the cache is current, and reading it keeps the answer
-synchronous. A dry run's skip carries no fields, the same as the run's own.
+An immediate skip reads the note's fields from the metadata cache, not from disk, through
+`cachedFrontMatter` (see The headless core). Nothing was written, so the cache is
+current, and reading it keeps the answer synchronous. A dry run's skip carries no
+fields, the same as the run's own.
 
 With every field off, `resolveTarget` returns an error rather than a skip. It carries the
 same message the command shows, so a skill looping over paths stops instead of moving
@@ -378,29 +359,42 @@ a reload forgets them. It keeps the last `MAX_CLI_RUNS` (50) and drops the oldes
 first, so a session of CLI calls cannot grow it without bound. A run evicted while
 still going stays evicted: its result lands nowhere.
 
+`start` mints the run's id itself and returns it, so no caller can hand in one that is
+already taken. The id comes from `draw`, which defaults to the logger's `newRequestId`,
+eight hex characters. The logger can shrug off a repeat, because a record's file path
+tells two records apart, but here the id is the only key, so a repeat is drawn again
+(#376). Nor is an id ever reissued within a session, evicted ones included, so a client
+still polling an evicted run hears `no run` rather than another note's result. The set
+of issued ids is not bounded by `MAX_CLI_RUNS`; it holds one short string per run until
+the plugin unloads. `draw` is a constructor parameter so the tests can force a repeat;
+the plugin takes the default.
+
 `src/cli.ts` — `CliRuns`
 
 ```ts
 export class CliRuns {
   private readonly runs = new Map<string, CliOutput | "running">();
-
-  start(id: string, work: Promise<CliOutput>): void {
+  ...
+  private readonly issued = new Set<string>();
+  ...
+  constructor(private readonly draw: () => string = newRequestId) {}
+  ...
+  start(work: Promise<CliOutput>): string {
+    let id = this.draw();
+    while (this.issued.has(id)) id = this.draw();
+    this.issued.add(id);
     this.runs.set(id, "running");
     while (this.runs.size > MAX_CLI_RUNS) {
       const oldest = this.runs.keys().next().value;
       if (oldest === undefined) break;
       this.runs.delete(oldest);
     }
-    // generate() never rejects. An evicted run stays evicted.
+    // runCliGenerate() never rejects. An evicted run stays evicted.
     void work.then((output) => {
       if (this.runs.has(id)) this.runs.set(id, output);
     });
+    return id;
   }
-
-  read(id: string): CliOutput | "running" | undefined {
-    return this.runs.get(id);
-  }
-}
 ```
 
 `metadator:result` prints `{"status":"running","id"}` until the run settles. After that
@@ -430,14 +424,15 @@ export function readResult(params: CliData, runs: CliRuns): string {
 
 ### The run itself
 
-`generate` is one run to its outcome. It repeats `resolveTarget`, so it is whole on
-its own, which is how the tests drive it, and it never rejects: a rejection would leave
-the run `running` in `CliRuns` forever.
+`runCliGenerate` is one run to its outcome. It repeats `resolveTarget`, so it is whole
+on its own, which is how the tests drive it, and it never rejects: a rejection would
+leave the run `running` in `CliRuns` forever. Everything after `resolveTarget` sits in
+one `try`, whose `catch` turns anything thrown into an `error` object.
 
-`src/cli.ts` — `generate`
+`src/cli.ts` — `runCliGenerate`
 
 ```ts
-export async function generate(
+export async function runCliGenerate(
   app: App,
   settings: MetadataConfig,
   params: CliData,
@@ -449,30 +444,55 @@ export async function generate(
   const path = file.path;
 
   try {
-    // A boolean flag arrives as "true" when given.
-    if (params["dry-run"] === "true") {
-      const preview = await generateMetadataForFile(app, file, settings, {
-        signal,
-        dryRun: true,
-      });
-      if (preview.kind === "error") {
-        return { status: "error", file: path, reason: preview.reason };
-      }
-      if (preview.kind === "skipped") {
-        return { status: "skipped", file: path, reason: preview.reason };
-      }
+  ...
+  } catch (error) {
+    return {
+      status: "error",
+      file: path,
+      reason: errorMessage(error),
+    };
+  }
+}
+```
+
+Inside the `try`, a `dry-run` flag, which arrives as the string `"true"`, takes one
+branch and a real run the other, and the two print differently on purpose. A preview,
+`{status: "preview", file, ...}`, carries only the fields a run would write, with the
+values it would write; a field that is off, or preserved and already populated, is
+absent, as is a choice field that came back with none. A field whose answer the note
+already holds is absent too, and named instead in `unchanged`. When `kind` would have
+been written and came back without a listed value, the preview adds
+`unanswered: ["kind"]`, the same news a real run would report as an error. The call is
+still made and billed. Nothing is written, so there is nothing on disk to read back.
+
+`src/cli.ts` — `runCliGenerate`
+
+```ts
       return {
         status: "preview",
         file: path,
         ...preview.proposed,
+        ...(preview.unchanged.length > 0 && { unchanged: preview.unchanged }),
         ...(preview.unanswered.length > 0 && {
           unanswered: preview.unanswered,
         }),
       };
-    }
-    const result = await generateMetadataForFile(app, file, settings, {
-      signal,
-    });
+```
+
+A real run's values are read back from the file, not taken from the pipeline. Under
+`preserve` the note holds something other than the model's answer, and the metadata
+cache lags a write that has just landed. The usual read-only route,
+`processFrontMatter` with a callback that changes nothing, is out: it writes back on
+every call (#185). An `error` from a run that reached the note is read back too. An
+unanswered `kind` or a failed write can leave other fields written, and a skill reading
+the output should see them without opening the note. On an `error`, the read-back is a
+courtesy: if it fails, because the note was moved or deleted during the call, the
+output keeps the run's own reason and carries no fields, rather than letting the outer
+`catch` report the read instead (#337).
+
+`src/cli.ts` — `runCliGenerate`
+
+```ts
     if (result.kind === "error") {
       // The read-back shows what a partial write left; it must never cost the
       // run's own reason. A note moved or deleted during the call cannot be
@@ -491,36 +511,14 @@ export async function generate(
       ...skipReason(result),
       ...(await readFields(app, file, settings)),
     };
-  } catch (error) {
-    return {
-      status: "error",
-      file: path,
-      reason: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
 ```
 
-The two branches print differently on purpose. A preview, `{status: "preview", file,
-...}`, carries only the fields a run would write, with the values it would write; a
-field that is off, or preserved and already populated, is absent, as is a choice field
-that came back with none. When `kind` would have been written and came back without a
-listed value, the preview adds `unanswered: ["kind"]`, the same news a real run would
-report as an error. The call is still made and billed. Nothing is written, so there is
-nothing on disk to read back.
-
-A real run's values are read back from the file, not taken from the pipeline, and an
-`error` from a run that reached the note is read back too. An unanswered `kind` or a
-failed write can leave other fields written, and a skill reading the output should see
-them without opening the note. On an `error`, the read-back is a courtesy: if it
-fails, because the note was moved or deleted during the call, the output keeps the
-run's own reason and carries no fields, rather than letting the outer `catch` report
-the read instead (#337). Under
-`preserve` the note holds something other than the model's answer, and the metadata
-cache lags a write that has just landed. The usual read-only route,
-`processFrontMatter` with a callback that changes nothing, is out: it writes back on
-every call (#185). The read-back walks `METADATA_FIELDS`, so the output names every
-field, whatever the note calls it.
+The read-back walks `METADATA_FIELDS` and looks each field up under the frontmatter
+name its descriptor's `nameKey` setting holds, so the output names every field by the
+plugin's name for it, whatever the note calls it. The result is a
+`FieldValues<unknown>`, the record keyed by field that also carries the model's answer
+and the dry run's plan as `FieldValues`, whose values default to strings. Here they are
+`unknown`, because a frontmatter value can be a list or a number.
 
 `src/cli.ts` — `fieldsFrom`
 
@@ -528,11 +526,11 @@ field, whatever the note calls it.
 function fieldsFrom(
   fm: Record<string, unknown>,
   settings: MetadataConfig,
-): Fields {
+): FieldValues<unknown> {
   return Object.fromEntries(
     METADATA_FIELDS.map((field) => [
       field,
-      fm[settings[FIELD_NAME_KEY[field]]],
+      fm[settings[FIELDS[field].nameKey]],
     ]),
   );
 }
@@ -545,7 +543,7 @@ async function readFields(
   app: App,
   file: TFile,
   settings: MetadataConfig,
-): Promise<Fields> {
+): Promise<FieldValues<unknown>> {
   if (file.extension !== "md") return {};
   const info = getFrontMatterInfo(await app.vault.read(file));
   const fm: Record<string, unknown> = info.exists
@@ -583,15 +581,11 @@ export function generateMetadataForFile(
   settings: MetadataConfig,
   opts?: GenerateOptions & { dryRun?: false },
 ): Promise<FileResult>;
-export async function generateMetadataForFile(
-  app: App,
-  file: TFile,
-  settings: MetadataConfig,
-  opts: GenerateOptions = {},
+...
 ): Promise<FileResult | PreviewResult> {
   const skip = skipBeforeCall(app, file, settings, opts.signal);
   if (skip) return { kind: "skipped", file, reason: skip };
-  const frontMatter = app.metadataCache.getFileCache(file)?.frontmatter || {};
+  const frontMatter = cachedFrontMatter(app, file);
   ...
   const lockPath = file.path;
   if (!acquire(lockPath)) {
@@ -605,7 +599,13 @@ CLI's immediate answer and the run it would have started cannot disagree about w
 a call is worth making. `locked` is not among them: a lock is taken only when a call is
 about to be made.
 
-`src/metadata.ts` — `skipBeforeCall`
+`cachedFrontMatter` names the one way the code reads a note's frontmatter without
+touching the disk: the metadata cache's copy, or an empty record when the cache has
+none. `skipBeforeCall` judges the note with it, `generateMetadataForFile` takes its
+pre-call snapshot with it and reads the live note with it after the call, and the CLI's
+immediate skip reads its fields through it.
+
+`src/metadata.ts` — `skipBeforeCall, cachedFrontMatter`
 
 ```ts
 export function skipBeforeCall(
@@ -616,10 +616,19 @@ export function skipBeforeCall(
 ): SkipReason | undefined {
   if (file.extension !== "md") return "not_markdown";
   if (!settings.anthropicApiKey) return "no_api_key";
-  const frontMatter = app.metadataCache.getFileCache(file)?.frontmatter || {};
-  if (!shouldGenerate(frontMatter, settings)) return "already_populated";
+  if (!shouldGenerate(cachedFrontMatter(app, file), settings)) {
+    return "already_populated";
+  }
   if (signal?.aborted) return "cancelled";
   return undefined;
+}
+
+// A note's frontmatter as the metadata cache holds it, or an empty record.
+export function cachedFrontMatter(
+  app: App,
+  file: TFile,
+): Record<string, unknown> {
+  return app.metadataCache.getFileCache(file)?.frontmatter ?? {};
 }
 ```
 
@@ -648,14 +657,17 @@ Inside the lock the work is three steps: `requestMetadata` makes the call,
 between the second and the third, which is why a preview and a real run cannot
 disagree: a real run writes exactly the list the preview would have printed.
 
+Planning reads the note twice. Whether a field may be written at all is judged on the
+snapshot taken before the call, the one `shouldGenerate` judged. Whether the answer is
+already there is judged on `live`, the note as the cache holds it once the call
+returns, because that is what a write would replace. A field whose answer the note
+already holds is not written, and `planUpdates` names it in `unchanged` instead.
+
 Between planning and writing, `unansweredChoices` (below, with the write) names any
 field that must answer, would have been written, and came back without a listed value:
-today only `kind`. It reads the note's frontmatter afresh rather than the snapshot taken
-before the call, so a kind typed by hand during the request is not reported as missing.
-A dry run hands the list back beside its preview. A real run writes everything else
-first, then reports it as an `error` carrying `UnansweredChoiceError`, so the call's
-other fields are not thrown away. When a write also failed, the write failure is the
-error, and the unanswered field rides along in its `reason`.
+today only `kind`. It reads `live` too, rather than the snapshot, so a kind typed by
+hand during the request is not reported as missing. A dry run hands both lists back
+beside its preview.
 
 `src/metadata.ts` — `generateMetadataForFile`
 
@@ -670,20 +682,39 @@ error, and the unanswered field rides along in its `reason`.
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "nothing_written" };
     }
-    const updates = planUpdates(metadata, settings, frontMatter);
-    // Judged on the note as it is now, not the snapshot: a kind set by hand
-    // during the call means there is nothing to report.
-    const unanswered = unansweredChoices(
+    // The note as it is now, not the snapshot. A kind set by hand during the
+    // call means there is nothing to report, and a field edited during the
+    // call no longer holds the answer, so it is not unchanged.
+    const live = cachedFrontMatter(app, file);
+    const { updates, unchanged } = planUpdates(
       metadata,
       settings,
-      app.metadataCache.getFileCache(file)?.frontmatter || {},
+      frontMatter,
+      live,
     );
+    const unanswered = unansweredChoices(metadata, settings, live);
     if (opts.dryRun) {
-      const proposed: Proposed = {};
+      const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
-      return { kind: "preview", file, proposed, unanswered };
+      return { kind: "preview", file, proposed, unchanged, unanswered };
     }
-    ...
+```
+
+An abort that lands after the response arrives is reported as `nothing_written`, not
+`cancelled`: the call was billed, and `nothing_written`'s sentence says so.
+
+A real run writes, then checks what happened in order. A write that threw is the
+error, as a `FrontmatterWriteError`, and an unanswered field rides along in its
+`reason`. Otherwise an unanswered field is the error, carrying
+`UnansweredChoiceError`; everything else was written first, so the call's other fields
+are not thrown away. Otherwise a run that changed the note is `changed`. One that
+changed nothing is `unchanged` when the plan was empty only because every answer was
+already in the note, the model having done its job, and `nothing_written` in any other
+case.
+
+`src/metadata.ts` — `generateMetadataForFile`
+
+```ts
     const outcome = await writeUpdates(
       app,
       file,
@@ -691,28 +722,33 @@ error, and the unanswered field rides along in its `reason`.
       requestId,
       opts.signal,
     );
+    const partial = outcome.changed ? " (other fields were written)" : "";
+    const unansweredError =
+      unanswered.length > 0 ? new UnansweredChoiceError(unanswered) : undefined;
     if (outcome.failures.length > 0) {
-      // A write that threw is not "nothing to do": the request was made and
-      // billed, and the note did not get what the user asked for. Report it as
-      // an error so the single-note flow shows a notice and the CLI reports
-      // `error`; both treat "skipped" as unremarkable.
       ...
     }
-    if (unanswered.length > 0) {
-      // Not nothing_written: the call was billed for a field the note needed,
-      // and the user should hear that it did not arrive.
-      const error = new UnansweredChoiceError(unanswered);
-      const partial = outcome.changed ? " (other fields were written)" : "";
-      return {
-        kind: "error",
-        file,
-        reason: `${error.message}${partial}`,
-        error,
-      };
+    if (unansweredError) {
+      ...
     }
-    return outcome.changed
-      ? { kind: "changed", file }
-      : { kind: "skipped", file, reason: "nothing_written" };
+    if (outcome.changed) return { kind: "changed", file };
+    // Planned nothing because every answer was already there: the model did
+    // its job, so this is not "nothing usable".
+    const reason =
+      updates.length === 0 && unchanged.length > 0
+        ? "unchanged"
+        : "nothing_written";
+    return { kind: "skipped", file, reason };
+```
+
+Anything thrown inside the lock is an error, unless the run was cancelled, and the lock
+is released on every path. `errorMessage` is the one spelling of "an `Error`'s message,
+or the thrown value as a string", in `errors.ts`, and every module that turns a thrown
+value into prose calls it.
+
+`src/metadata.ts` — `generateMetadataForFile`
+
+```ts
   } catch (error) {
     if (opts.signal?.aborted || isAbortError(error)) {
       return { kind: "skipped", file, reason: "cancelled" };
@@ -720,7 +756,7 @@ error, and the unanswered field rides along in its `reason`.
     return {
       kind: "error",
       file,
-      reason: error instanceof Error ? error.message : String(error),
+      reason: errorMessage(error),
       error,
     };
   } finally {
@@ -728,18 +764,18 @@ error, and the unanswered field rides along in its `reason`.
   }
 ```
 
-An abort that lands after the response arrives is reported as `nothing_written`, not
-`cancelled`: the call was billed, and that is the one skip whose sentence says so.
-
 ### Is a call worth making?
 
 `shouldGenerate` decides whether to spend money at all. The question is whether _any_
 enabled field would write, and `willWrite` answers it for one field. It is the one
 answer to that question: `planUpdates` filters on it, and so does the unanswered check,
-so the decision to call and the decision to write cannot disagree. It reads each field's
-policy and frontmatter key through `FIELD_POLICY_KEY` and `FIELD_NAME_KEY`. A disabled
-field never writes, so with every field off `shouldGenerate` is false for every note,
-the backstop behind the entry points' own up-front refusal.
+so the decision to call and the decision to write cannot disagree. `planUpdates` also
+passes over a value the note already holds, which only the answer can show; that is
+reported as `unchanged`, not as a disagreement. `willWrite` reads each field's
+frontmatter name and policy through the field's descriptor, `FIELDS[field].nameKey` and
+`FIELDS[field].policyKey`, each the key of a setting. A disabled field never writes, so
+with every field off `shouldGenerate` is false for every note, the backstop behind the
+entry points' own up-front refusal.
 
 An empty field is always written. A populated one is kept under `preserve`. Under
 `regenerate` it is replaced, unless it is a choice field holding a value off its list.
@@ -760,9 +796,9 @@ function willWrite(
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
 ): boolean {
-  const existing = frontMatter[settings[FIELD_NAME_KEY[field]]];
+  const existing = frontMatter[settings[FIELDS[field].nameKey]];
   if (isEmptyValue(existing)) return true;
-  if (settings[FIELD_POLICY_KEY[field]] === "preserve") return false;
+  if (settings[FIELDS[field].policyKey] === "preserve") return false;
   const values = choiceValues(settings, field);
   return (
     values === undefined ||
@@ -814,43 +850,94 @@ kindPolicy=regenerate  kind="reference"   -> true
 kindPolicy=regenerate  kind="journal"     -> false
 ```
 
-Which fields exist has one definition, `METADATA_FIELDS` in `settings.ts`, with a key map
-per setting a field has, and a `CHOICE_VALUES_KEY` entry for each choice field. A field
-absent from that last map is free text. `CHOICE_ALLOWS_NONE` says which choice fields
-may answer "none", and `requiresChoice` is the question every layer asks of it: the
-schema, the prompt, the unanswered check and the settings tab. It is a declaration, not
-a setting, because whether a note can lack a value is a fact about the field.
+Which fields exist has one definition, `FIELDS` in `settings.ts`: a `FieldDescriptor`
+per field that holds everything about it. That is its label, the keys of its four
+settings (frontmatter name, toggle, write policy and prompt), what the tool schema
+tells the model it is, the settings tab's text for its toggle and, where that needs
+saying, why its policy defaults as it does. The key types come from `SettingsKey<T>`,
+the settings keys whose values have type `T`, so a descriptor cannot point a toggle at a
+string setting or a values list at a single string. The name and prompt keys are
+narrowed by spelling too, since every string setting would otherwise fit.
 
-`src/settings.ts` — `METADATA_FIELDS, FIELD_NAME_KEY, CHOICE_VALUES_KEY, CHOICE_ALLOWS_NONE, requiresChoice`
+`src/settings.ts` — `FieldDescriptor`
 
 ```ts
-export type MetadataField = "description" | "title" | "eyebrow" | "kind";
-export const METADATA_FIELDS: readonly MetadataField[] = [
-  "description",
-  "title",
-  "eyebrow",
-  "kind",
-];
+export interface FieldDescriptor {
+  label: string;
+  nameKey: Extract<SettingsKey<string>, `${string}FieldName`>;
+  enableKey: SettingsKey<boolean>;
+  policyKey: SettingsKey<WritePolicy>;
+  promptKey: Extract<SettingsKey<string>, `${string}Prompt`>;
+  // What the tool schema tells the model the property is.
+  schemaDescription: string;
+  // The settings tab's text for this field's toggle, and why its write policy
+  // defaults as it does, where that needs saying.
+  toggleDescription: string;
+  policyReason?: string;
+  choice?: {
+    valuesKey: SettingsKey<string[]>;
+    // Whether "none" is an answer. Most notes have no eyebrow, so none is the
+    // usual answer there; every note has a kind, so none is wrong and the
+    // field is not offered it (#322). A declaration, not a setting: which
+    // fields admit none is a fact about the field, not a preference.
+    allowsNone: boolean;
+  };
+}
+```
+
+A descriptor with a `choice` part is a choice field; one without is free text. `choice`
+names the setting that holds the field's values and says whether "none" is an answer.
+`kind`, the one field that must answer, is declared like this:
+
+`src/settings.ts` — `FIELDS, METADATA_FIELDS`
+
+```ts
+export const FIELDS = {
+  ...
+  kind: {
+    label: "Kind",
+    nameKey: "kindFieldName",
+    enableKey: "enableKind",
+    policyKey: "kindPolicy",
+    promptKey: "kindPrompt",
+    schemaDescription:
+      "What the note is. Follow the user's kind instructions; one value always applies.",
+    toggleDescription:
+      "Name what a note is from a fixed list, such as reference, writing or project. Every note has one, so the model must choose a value; when it names none from the list, kind is not written and the run says so. When off, a kind is not requested and an existing value is left as it is.",
+    policyReason:
+      '"Preserve existing" is the default because triage and templates set kind. To check an existing kind, switch to "Always regenerate" and use a dry run.',
+    choice: { valuesKey: "kindValues", allowsNone: false },
+  },
+} as const satisfies Record<MetadataField, FieldDescriptor>;
 ...
-export const FIELD_NAME_KEY = {
-  description: "descriptionFieldName",
-  title: "titleFieldName",
-  eyebrow: "eyebrowFieldName",
-  kind: "kindFieldName",
-} as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
-...
-export const CHOICE_VALUES_KEY = {
-  eyebrow: "eyebrowValues",
-  kind: "kindValues",
-} as const satisfies Partial<Record<MetadataField, keyof MetadataToolSettings>>;
-...
-export const CHOICE_ALLOWS_NONE = {
-  eyebrow: true,
-  kind: false,
-} as const satisfies Record<ChoiceField, boolean>;
-...
+export const METADATA_FIELDS = Object.keys(FIELDS) as readonly MetadataField[];
+```
+
+`METADATA_FIELDS` is the descriptor's keys, in the order they are declared, which is
+the prompt's order. Built from `FIELDS`, it cannot leave a field out, and the
+`satisfies` clause keeps `FIELDS` and the `MetadataField` union in step both ways.
+Readers take what they need straight from the descriptor, as `willWrite` does above.
+`FieldKey<"nameKey">` is the type of every field-name setting at once, which is how the
+settings tab and the field-name check name them.
+
+A reader that needs the choice part asks `choiceOf`, which returns it, or `undefined`
+for a free-text field. `requiresChoice` is the question the schema, the prompt and the
+unanswered check ask of it, and `choiceValues` reads a choice field's configured list,
+again `undefined` for free text.
+
+`src/settings.ts` — `choiceOf, requiresChoice`
+
+```ts
+export function choiceOf(field: MetadataField): Choice | undefined {
+  const descriptor: Fields[MetadataField] = FIELDS[field];
+  return "choice" in descriptor ? descriptor.choice : undefined;
+}
+
+// A choice field that must name a value: no "none" in its schema, and an
+// answer off the list is reported rather than passed over in silence.
 export function requiresChoice(field: MetadataField): boolean {
-  return isChoiceField(field) && !CHOICE_ALLOWS_NONE[field];
+  const choice = choiceOf(field);
+  return choice !== undefined && !choice.allowsNone;
 }
 ```
 
@@ -861,7 +948,7 @@ validation, the prompt and the write plan all read it, so no two of them can dis
 
 ```ts
 export function enabledFields(settings: FieldToggles): Set<MetadataField> {
-  return new Set(METADATA_FIELDS.filter((f) => settings[FIELD_ENABLE_KEY[f]]));
+  return new Set(METADATA_FIELDS.filter((f) => settings[FIELDS[f].enableKey]));
 }
 
 export function anyFieldEnabled(settings: FieldToggles): boolean {
@@ -934,10 +1021,7 @@ export function contentLimit(settings: {
 }
 ```
 
-Frontmatter is stripped _before_ the empty check, so a note that is nothing but
-frontmatter returns `""` rather than a section full of YAML.
-
-`src/content/getContent.ts` — `prepareContent`
+`src/content/getContent.ts` — `getContent`
 
 ```ts
 export async function getContent(
@@ -955,7 +1039,15 @@ export async function getContent(
   const raw = await app.vault.cachedRead(file);
   return prepareContent(raw, limit, method);
 }
-...
+```
+
+Frontmatter is stripped _before_ the empty check, so a note that is nothing but
+frontmatter returns `""` rather than a section full of YAML. A note over the limit is
+cut by its method's strategy, looked up in `TRUNCATE`.
+
+`src/content/getContent.ts` — `prepareContent`
+
+```ts
 export function prepareContent(
   raw: string,
   limit: number,
@@ -963,7 +1055,7 @@ export function prepareContent(
 ): string {
   // Stripped before the empty check, so a note that is nothing but frontmatter
   // returns "" rather than a "Body:" section full of YAML.
-  let contentStr = stripFrontMatter(raw);
+  const contentStr = stripFrontMatter(raw);
 
   if (contentStr.trim().length === 0) {
     return "";
@@ -974,19 +1066,27 @@ export function prepareContent(
   }
 
   const tokens = tokenize(contentStr);
-
-  if (tokens.length > limit) {
-    if (method === "head_tail") {
-      contentStr = truncateHeadTail(contentStr, tokens, limit);
-    } else if (method === "head_only") {
-      contentStr = truncateHeadOnly(contentStr, tokens, limit);
-    } else if (method === "heading") {
-      contentStr = truncateHeading(contentStr, tokens, limit);
-    }
-  }
-
-  return contentStr;
+  return tokens.length > limit
+    ? TRUNCATE[method](contentStr, tokens, limit)
+    : contentStr;
 }
+```
+
+`TRUNCATE` is a record keyed by `TruncateMethod`, one strategy per method, so a method
+added to the union without a strategy fails the typecheck instead of sending the note
+untruncated (#360).
+
+`src/content/getContent.ts` — `TRUNCATE`
+
+```ts
+const TRUNCATE: Record<
+  TruncateMethod,
+  (source: string, tokens: Token[], limit: number) => string
+> = {
+  head_only: truncateHeadOnly,
+  head_tail: truncateHeadTail,
+  heading: truncateHeading,
+};
 ```
 
 ### Counting tokens
@@ -1147,7 +1247,10 @@ for it, and validation does not demand it. A choice field's property adds an `en
 its configured values, plus `NO_CHOICE`, the empty string, where the field allows none.
 Having "none" in the enum makes it an answer the model picks rather than a field it
 leaves out, and an empty string cannot collide with a configured value. `kind`'s enum is
-its values alone.
+its values alone. Each property's description is its descriptor's `schemaDescription`.
+The tool ends `satisfies Anthropic.Tool` rather than declaring a return type, because
+the SDK types `properties` as `unknown` and the tests read the declared properties
+back.
 
 `src/adapters/claude.ts` — `buildToolSchema`
 
@@ -1163,7 +1266,7 @@ export function buildToolSchema(
     const values = choiceValues(settings, field);
     properties[field] = {
       type: "string",
-      description: SCHEMA_DESCRIPTION[field],
+      description: FIELDS[field].schemaDescription,
       ...(values && {
         enum: requiresChoice(field) ? [...values] : [...values, NO_CHOICE],
       }),
@@ -1171,6 +1274,8 @@ export function buildToolSchema(
     required.push(field);
   }
   ...
+  } satisfies Anthropic.Tool;
+}
 ```
 
 Validation is where free text and choices part. A free-text field that is missing or not
@@ -1241,6 +1346,31 @@ with nothing to signal it.
   }
 ```
 
+What remains is finding the `submit_metadata` call among the response's content
+blocks. The filter narrows them with a type predicate, so what it keeps is typed as
+tool-use blocks and the call's `input` can go straight to `validateMetadataInput`,
+above. A call to some other tool, or no call at all, is an `api` error.
+
+`src/adapters/claude.ts` — `callClaudeForMetadata`
+
+```ts
+  const toolUses = message.content.filter(
+    (block): block is Anthropic.ToolUseBlock => block.type === "tool_use",
+  );
+  const toolUse = toolUses.find((block) => block.name === TOOL_NAME);
+  if (toolUse === undefined) {
+    if (toolUses.length > 0) {
+      const names = toolUses.map((block) => block.name).join(", ");
+      throw new ClaudeApiError(
+        "api",
+        `Model called unexpected tool(s): ${names}`,
+      );
+    }
+    throw new ClaudeApiError("api", "Model did not call the metadata tool");
+  }
+  return validateMetadataInput(toolUse.input, fields, settings);
+```
+
 ## The write
 
 This is where the plugin's central idea lives: a generation produces _candidate_
@@ -1266,24 +1396,20 @@ function writableValue(field: MetadataField, raw: string | undefined): string {
 
 Every update is also guarded on the same `enabledFields` set that built the tool
 schema. A disabled field is never written, and a value the note already holds for it
-is left as it is, not deleted. Last, the plan keeps only what `willWrite` says would be
-written, the same answer `shouldGenerate` used to decide the call was worth making. A
-populated field under `preserve`, and a choice value off its list under either policy,
-are filtered out, so the file is not opened for them at all: `processFrontMatter`
-writes back on every call whether or not the callback changed anything (#185).
+is left as it is, not deleted. Each update reads its frontmatter name and policy from
+the field's descriptor.
 
 `src/metadata.ts` — `planUpdates`
 
 ```ts
 function planUpdates(
-  metadata: MetadataFields,
+  metadata: FieldValues,
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
-): FieldUpdate[] {
+  live: Record<string, unknown>,
+): { updates: FieldUpdate[]; unchanged: MetadataField[] } {
   const updates: FieldUpdate[] = [];
-  // Every update is guarded on the same set that built the tool schema, so a
-  // disabled field is never written and its existing value is left as it is —
-  // not deleted (#305).
+  ...
   const fields = enabledFields(settings);
 
   for (const field of METADATA_FIELDS) {
@@ -1292,37 +1418,59 @@ function planUpdates(
     if (value === "") continue;
     updates.push({
       field,
-      fieldName: settings[FIELD_NAME_KEY[field]],
+      fieldName: settings[FIELDS[field].nameKey],
       value,
-      policy: settings[FIELD_POLICY_KEY[field]],
+      policy: settings[FIELDS[field].policyKey],
     });
   }
+```
 
-  // willWrite decides: a populated `preserve` field, or a choice field holding
-  // a value off its list, is left alone — and left alone means not opening
-  // the file at all. processFrontMatter serializes and writes back
-  // on every call regardless of whether the callback mutated anything, so
-  // calling it here cost an mtime bump, a vault modify event and disk I/O per
-  // skipped field, per file (#185).
-  return updates.filter((u) => willWrite(u.field, settings, frontMatter));
+Then the plan keeps only what `willWrite` says would be written, judged on the
+pre-call snapshot, the same answer `shouldGenerate` used to decide the call was worth
+making. A populated field under `preserve`, and a choice value off its list under
+either policy, are filtered out, so the file is not opened for them at all:
+`processFrontMatter` writes back on every call whether or not the callback changed
+anything (#185).
+
+Of what is left, a value the note already holds is set aside the same way, since under
+`regenerate` writing it would change nothing but the file's modification time (#372).
+That comparison is made against `live`, the note after the call, because that is what a
+write would replace. The fields set aside come back as `unchanged`.
+
+`src/metadata.ts` — `planUpdates`
+
+```ts
+  // A value the note already holds is left alone the same way: under
+  // `regenerate`, writing it changes nothing but the file's mtime (#372).
+  const writable = updates.filter((u) =>
+    willWrite(u.field, settings, frontMatter),
+  );
+  // Equality against the live note: what the write would actually replace.
+  return {
+    updates: writable.filter((u) => live[u.fieldName] !== u.value),
+    unchanged: writable
+      .filter((u) => live[u.fieldName] === u.value)
+      .map((u) => u.field),
+  };
 }
 ```
 
 Each update carries `field`, the plugin's own name for it, beside `fieldName`, the
-frontmatter key the user configured. The preview is keyed by `field`, so a skill
-reading `dry-run` output sees `title`, `description`, `eyebrow` and `kind` whatever the
-note calls them.
+frontmatter key the user configured. The preview and `unchanged` are keyed by `field`,
+so a skill reading `dry-run` output sees `title`, `description`, `eyebrow` and `kind`
+whatever the note calls them.
 
-The unanswered check is the plan's complement. It asks the same `willWrite` question of
-the fields the plan could not include because the model gave no listed value, and keeps
-those that must answer. A `kind` that is preserved and already set would not have been
-written whatever came back, so its answer does not matter and is not reported.
+The unanswered check is the plan's complement. It asks the same `willWrite` question,
+of the live note, about the fields the plan could not include because the model gave no
+listed value, and keeps those that must answer. A `kind` that is preserved and already
+set would not have been written whatever came back, so its answer does not matter and
+is not reported.
 
 `src/metadata.ts` — `unansweredChoices`
 
 ```ts
 function unansweredChoices(
-  metadata: MetadataFields,
+  metadata: FieldValues,
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
 ): MetadataField[] {
@@ -1357,7 +1505,18 @@ string value.
 `updateFrontMatter` is the only module that writes to a note. `update_if_empty`
 re-checks emptiness against the live frontmatter inside the callback, so a value the
 user typed during a minute-long request is not clobbered by a decision made before
-they typed it. Both methods report `changed` only when the value actually differs.
+they typed it. That is the callback's one branch; past it, both methods write the
+value and report `changed` only when it actually differs.
+
+`src/adapters/frontmatter.ts` — `updateFrontMatter`
+
+```ts
+    if (method === "update_if_empty" && !isEmptyValue(frontmatter[key])) {
+      return;
+    }
+    changed = frontmatter[key] !== value;
+    frontmatter[key] = value;
+```
 
 Transcript of a script run with `bun run` while writing this document; nothing re-runs it:
 
@@ -1401,9 +1560,10 @@ update_if_empty  "  "         -> "Written"    changed=true
 
 ## Settings
 
-Settings are a flat object stamped with a `schemaVersion`. Migrations are keyed by
-the version they _produce_, and `applyMigrations` throws at plugin load if the
-version was bumped without adding one, so the bump-without-migration bug cannot
+Settings are a flat object stamped with a `schemaVersion`. `MIGRATIONS` maps each
+version to a `Migration`, a function that edits the raw settings in place. Migrations
+are keyed by the version they _produce_, and `applyMigrations` throws at plugin load if
+the version was bumped without adding one, so the bump-without-migration bug cannot
 ship quietly.
 
 Version 8 is the newest, and it rewrites nothing. Normalization fills the five kind
@@ -1473,6 +1633,48 @@ tag key only for version 6 to delete it. Version 3 still splits one global
         delete s.updateMethod;
 ```
 
+Normalization runs after the last migration and reads every setting afresh, falling
+back to its default where the stored value does not pass. The per-field settings are
+read in one loop over the descriptor, with the same rules for every field: names
+trimmed and non-empty, prompts non-empty and at most `PROMPT_MAX_LENGTH` (1,000)
+characters, and for a choice field its list cleaned.
+
+`src/settingsMigrate.ts` — `migrateSettings`
+
+```ts
+  const fieldSettings = {} as Pick<MetadatorSettings, FieldSettingKey>;
+  for (const field of METADATA_FIELDS) {
+    const d = FIELDS[field];
+    fieldSettings[d.nameKey] = readString(
+      migrated[d.nameKey],
+      DEFAULT_SETTINGS[d.nameKey],
+      { nonEmpty: true },
+    ).trim();
+    ...
+    if ("choice" in d) {
+      fieldSettings[d.choice.valuesKey] = readChoiceValues(
+        migrated[d.choice.valuesKey],
+        DEFAULT_SETTINGS[d.choice.valuesKey],
+      );
+    }
+  }
+```
+
+`data.json` is saved from the result, so the result's key order is the file's layout.
+It is laid out in `DEFAULT_SETTINGS` key order, not in the order it was assembled, so a
+change to how normalization is written never makes every device save a reordered file.
+
+`src/settingsMigrate.ts` — `migrateSettings`
+
+```ts
+  const normalized = Object.fromEntries(
+    Object.keys(DEFAULT_SETTINGS).map((key) => [
+      key,
+      assembled[key as keyof MetadatorSettings],
+    ]),
+  ) as unknown as MetadatorSettings;
+```
+
 Normalization is also where a choice list is made safe to put in a tool schema. Values
 are trimmed, blanks and duplicates go, and a list that is empty, longer than
 `CHOICE_VALUES_MAX` (20) or holding a value over `CHOICE_VALUE_MAX_LENGTH` (50
@@ -1511,7 +1713,9 @@ because `migrateSettings` builds a fresh object from known keys. That is how the
 retired `maxBulkFiles` goes, with no schema bump.
 
 The label records _are_ the enumerations: keys are the option list, values are what
-the settings tab renders. Membership is tested with `Object.hasOwn`, not `in`, because
+the settings tab renders, in sentence case ("Always regenerate" and "Preserve
+existing"; "Beginning only", "Beginning and end" and "Headings and summaries").
+Membership is tested with `Object.hasOwn`, not `in`, because
 `in` walks the prototype chain and would accept `toString` as a valid setting.
 
 Transcript of a script run with `bun run` while writing this document; nothing re-runs it:
@@ -1704,15 +1908,16 @@ device that stored it, which is why the tab has to say more than "API key".
 ### Field toggles
 
 Every field has an on/off toggle: version 5 added description's beside title's,
-version 7 brought eyebrow's and version 8 kind's, both off by default. The field names in use must differ, or the
-writes clobber each other in the note. The check is made only among the enabled fields. A disabled field whose
-name collides is reset to its default on load, leaving the name in use alone, so that
-turning it back on later cannot trip the stricter branch and reset both.
+version 7 brought eyebrow's and version 8 kind's, both off by default. The field names
+in use must differ, or the writes clobber each other in the note. The check is made
+only among the enabled fields. A disabled field whose name collides is reset to its
+default on load, leaving the name in use alone, so that turning it back on later cannot
+trip the stricter branch and reset both.
 
 `src/settings.ts` — `areFieldNamesDistinct`
 
 ```ts
-  const inUse = [...enabledFields(names)].map((f) => names[FIELD_NAME_KEY[f]]);
+  const inUse = [...enabledFields(names)].map((f) => names[FIELDS[f].nameKey]);
   return new Set(inUse).size === inUse.length;
 ```
 
@@ -1722,11 +1927,41 @@ The tab is declarative (Obsidian 1.13.0). `getSettingDefinitions` returns six gr
 of rows (Anthropic API, Write policy, Description, Title, Eyebrow, Kind), and Obsidian
 renders them, indexes them for settings search, and hands each change to
 `setControlValue`. Rows validate inline: an invalid value shows a message and stores
-nothing, rather than being stored and snapped back. Each field's group opens with an
-enable toggle, and turning one off greys out that field's name, prompt and write policy
-rows, and for a choice field its values row. One helper draws both values rows, and
-asks `requiresChoice` for the description, so the Kind row does not tell the user the
+nothing, rather than being stored and snapped back.
+
+The Write policy group's four policy rows and the four field groups are built from the
+descriptor, by `policy()` and `fieldGroup()`, so a field's rows take their label, keys
+and text from the one place that declares the field. A policy row's description is the
+shared explanation of the two policies, plus the descriptor's `policyReason` where it
+has one. Each field's group opens with an enable toggle, and turning one off greys out
+that field's name, prompt and write policy rows, and for a choice field its values row.
+`choices()` draws both values rows and is handed the descriptor's choice part whole, so
+the row's key and the rule its text states cannot come from two different fields. It
+reads `allowsNone` for the description, so the Kind row does not tell the user the
 model may pick none.
+
+`src/settingsTab.ts` — `MetadatorSettingTab.fieldGroup`
+
+```ts
+  private fieldGroup(field: MetadataField, disabled: () => boolean) {
+    const d: FieldDescriptor = FIELDS[field];
+    const choice = choiceOf(field);
+    return {
+      type: "group" as const,
+      heading: d.label,
+      items: [
+        {
+          name: `Enable ${d.label.toLowerCase()}`,
+          desc: d.toggleDescription,
+          control: { type: "toggle" as const, key: d.enableKey },
+        },
+        this.fieldName(d.label, d.nameKey, disabled),
+        ...(choice ? [this.choices(d.label, choice, disabled)] : []),
+        this.prompt(d.label, d.promptKey, disabled),
+      ],
+    };
+  }
+```
 
 Every write goes through `migrateSettings`, the same path a reload takes, so an edit
 stores exactly what the next load would produce: a field name trimmed, an emptied
@@ -1737,7 +1972,7 @@ whole tab, and `hide()` flushes
 it, except when Sync replaces `data.json`, which is the one time a pending save is
 dropped instead (below).
 
-`src/settingsTab.ts` — `MetadataToolSettingTab.getControlValue, setControlValue`
+`src/settingsTab.ts` — `MetadatorSettingTab.getControlValue, setControlValue`
 
 ```ts
   override getControlValue(key: string): unknown {
@@ -1794,7 +2029,7 @@ When Obsidian Sync delivers a new `data.json`, Obsidian calls
 safe to repeat because it never writes; a file from a newer version comes back as a
 block, as at startup.
 
-`src/main.ts` — `MetadataToolPlugin.onExternalSettingsChange`
+`src/main.ts` — `MetadatorPlugin.onExternalSettingsChange`
 
 ```ts
   override async onExternalSettingsChange(): Promise<void> {
@@ -1809,7 +2044,7 @@ would be worse, overwriting the incoming file with the stale copy. So the pendin
 save is cancelled, the settings reload, and the tab re-renders from what was adopted.
 An edit made in the debounce window loses to the synced file.
 
-`src/settingsTab.ts` — `MetadataToolSettingTab.reloadSettings`
+`src/settingsTab.ts` — `MetadatorSettingTab.reloadSettings`
 
 ```ts
   async reloadSettings(load: () => Promise<void>): Promise<void> {
@@ -1837,15 +2072,16 @@ every test file names its source
 
 `bunfig.toml` preloads `src/test-preload.ts`, which mocks `obsidian` for every test
 file. The package ships types with no runtime, so without this nothing that imports
-it could be tested at all. A file needing a richer double must re-mock while
-spreading `obsidianDoubles`, or the class identities `instanceof` depends on diverge
-for the rest of the run.
+it could be tested at all. The doubles themselves, `obsidianDoubles`, live in
+`src/testDoubles.ts`. A file needing a richer double must re-mock while spreading
+`obsidianDoubles`, or the class identities `instanceof` depends on diverge for the rest
+of the run.
 
 `src/test-preload.ts` — `mock.module("obsidian", ...)`
 
 ```ts
 import { mock } from "bun:test";
-import { obsidianDoubles } from "./testDom";
+import { obsidianDoubles } from "./testDoubles";
 
 // Installed for every test file. A file needing a richer double re-mocks
 // "obsidian" itself, spreading obsidianDoubles so the class identities — which
@@ -1858,10 +2094,10 @@ mock.module("obsidian", () => obsidianDoubles);
 Three places, recorded because a reader should not have to rediscover them.
 
 **The write policy is used before it is explained.** `shouldGenerate` and
-`planUpdates` read each field's policy through `FIELD_POLICY_KEY` in call order, well
-before the Settings section says where the policies come from and why they differ per
-field. The
-reverse order would explain a setting before showing what reads it.
+`planUpdates` read each field's policy through its descriptor's `policyKey` in call
+order, well before the Settings section says where the policies come from and why they
+differ per field. The reverse order would explain a setting before showing what reads
+it.
 
 **The key is used before it is explained.** `config()` appears in Startup, because
 that is where the entry points call it, but where the secret's ID comes from, the

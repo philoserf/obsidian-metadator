@@ -1,5 +1,35 @@
 # Changelog
 
+## 5.4.0
+
+A run whose answer the note already holds now says so instead of rewriting the note. Two CLI runs can no longer share an id. Each metadata field is declared once, in one descriptor.
+
+### Changed
+
+- **An unchanged answer is not written.** Under `regenerate`, a field whose answer equals what the note holds is left alone, so the file is not rewritten. When every field comes back unchanged, the command says the answer is what the note already holds, and that the request was still billed. The new skip reason is `unchanged`, and a dry run lists those fields under `unchanged`. (#372, #383)
+- **Sentence-case labels.** The write-policy options are now "Always regenerate" and "Preserve existing", and the truncation methods are "Beginning only", "Beginning and end" and "Headings and summaries". The stored values are the same, so nothing migrates. (#362, #379)
+- **Debug logging says what it logs.** The setting used to promise prompts and responses, which it hasn't logged since structured records. It now names what each request's records carry: note path, model, timing, sizes, token counts and the error. It says that note content and generated metadata are not logged. (#363, #378)
+
+### Fixed
+
+- **CLI run ids are never reused.** `metadator:generate` drew ids from a generator that tolerates repeats. Two runs that drew the same id shared one entry, so `metadator:result` could return another note's result. Ids are now minted by the run store and never reissued in a session, even after a run drops out of memory. (#376, #388)
+
+### Internal
+
+- **One descriptor per field.** `FIELDS` declares each field's label, settings keys, schema description, toggle text, policy reason and choice part. The settings loader, the settings tab, the prompt, the tool schema, the pipeline, the CLI and `compare-models` all read it, and the parallel `FIELD_*_KEY` and `CHOICE_*` maps are gone. Saved `data.json` and the settings tab are byte-identical to 5.3.0's. (#354, #355–#358, #384–#387)
+- **Renames.** `MetadataTool*` is now `Metadator*`, `testDom.ts` is now `testDoubles.ts`, and the command and CLI shells are now `runCommand` and `runCliGenerate`. (#370, #389)
+- **`bun run check` runs the test suite**, so `bun run build` does too. (#359, #371)
+- **Smaller cleanups:**
+  - the exhaustive truncate dispatch (#360, #374)
+  - one `updateFrontMatter` branch (#369, #373)
+  - the `Migration` type alias (#365, #375)
+  - narrowed tool-use blocks and a tool schema checked against `Anthropic.Tool` (#364, #380)
+  - `FieldValues` as the one name for the per-field record (#361, #381)
+  - `errorMessage`, `errorFields` and `cachedFrontMatter` named once (#368, #382)
+  - stale comments fixed (#367, #377)
+- `main.js` shrinks from 437,433 to 436,084 bytes.
+- `WALKTHROUGH.md`, `THEORY.md` and `CLAUDE.md` are brought current for the descriptor and the renames.
+
 ## 5.3.0
 
 Metadator works with Claude Sonnet 5.5, offers Claude Haiku 5.5, sends effort `low` on every model that accepts it, and gives up on a stalled request sooner.
