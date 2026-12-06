@@ -88,7 +88,8 @@ export type SkipReason =
 // from the list, so regenerate would otherwise turn every journal into a log.
 //
 // The one answer, asked by shouldGenerate before the call, by planUpdates
-// after it, and by the unanswered-choice check. If they disagreed, a call
+// after it, by the unanswered-choice check, and by writeField inside
+// processFrontMatter, against the note as it is at write time (#393). If they disagreed, a call
 // would be billed and nothing written from it, or a field reported unanswered
 // that would never have been written. planUpdates also passes over a value the
 // note already holds, which only the answer can show, and asks again on the
@@ -147,7 +148,9 @@ export type FileResult = { kind: "changed"; file: TFile } | NotWritten;
 // during the call. `unchanged` names the kept fields (#372, #390), `missing`
 // the blank answers that make a real run `nothing_written` (#390), and
 // `unanswered` the fields that must answer and did not (#322), so a preview
-// reports what a real run would report beside what it would write.
+// reports what a real run would report beside what it would write. It reads
+// the metadata cache; a value typed too recently to reach it is seen only by
+// a real run's write-time check (#393).
 export type PreviewResult =
   | {
       kind: "preview";
@@ -512,7 +515,10 @@ async function writeUpdates(
   // willWrite asks again of the frontmatter as it is at write time, because
   // the plan came from the metadata cache, which lags the editor: a preserve
   // field or an off-list choice value typed during the call is kept, under
-  // either policy (#178, #393).
+  // either policy (#178, #393). A refused write still goes through
+  // processFrontMatter, which saves the file on every call (#185); planUpdates
+  // has already passed over every field the cache shows it would refuse, so
+  // this costs a save only in the cache-lag window.
   async function writeField(u: FieldUpdate): Promise<boolean> {
     try {
       return await updateFrontMatter(app, file, u.fieldName, u.value, (live) =>
