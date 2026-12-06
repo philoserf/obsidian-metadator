@@ -1,5 +1,31 @@
 # Changelog
 
+## 5.3.0
+
+Metadator works with Claude Sonnet 5.5, offers Claude Haiku 5.5, sends effort `low` on every model that accepts it, and gives up on a stalled request sooner.
+
+### Added
+
+- **Claude Sonnet 5.5.** Choosing `claude-sonnet-5-5` failed every run, because the model rejects a forced tool call with a 400. It now takes the auto path, like Opus 5.5: tool choice `auto`, the tool instruction, 8192 tokens and effort `low`. (#341, #348)
+- **Claude Haiku 5.5 in the model list**, in place of Claude Haiku 4.5. It costs a tenth as much per token and accepts a forced tool call. A saved `claude-haiku-4-5` is kept. (#341, #348)
+
+### Changed
+
+- **The forced path sends effort `low`.** Claude Sonnet 5, Opus 5 and Haiku 5.5 now send `output_config: { effort: "low" }`. On Sonnet 5, compared on 25 real notes, quality held, and median tokens and median latency were unchanged. Claude Haiku 4.5 and Sonnet 4.5 send no effort, because the API rejects it on them. Claude Sonnet 5 stays the default model. (#343, #344, #350)
+- **Request timeout 60 s → 20 s**, from measured durations: the slowest of 40 calls took 6.1 s. With the SDK's two retries, a stalled call now holds the notice and the note's lock for about a minute instead of about three. (#345, #346)
+
+### Fixed
+
+- **`metadator:result` keeps a run's own error** when the note can't be read back afterwards, for example because it was moved or deleted during the call. The read's message used to replace the run's reason. (#337, #351)
+
+### Internal
+
+- Each model family (forced, auto, no effort) is declared once in the adapter, and a table maps model IDs to families, first match wins. (#340, #347)
+- `bun run compare-models --effort <level>` overrides the family's effort for a comparison. The plugin never sets it. (#342, #349)
+- The `willWrite` and `planUpdates` comments state the write rule as it stands since 5.2.0. (#336, #352)
+- `main.js` grows from 437,004 to 437,433 bytes.
+- `WALKTHROUGH.md` is brought current for the model families and the CLI error path.
+
 ## 5.2.0
 
 Metadator can name what a note is, as `kind`, from a fixed list that always has an answer, and debug logging records what each call cost in tokens.

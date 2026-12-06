@@ -474,11 +474,15 @@ export async function generate(
       signal,
     });
     if (result.kind === "error") {
+      // The read-back shows what a partial write left; it must never cost the
+      // run's own reason. A note moved or deleted during the call cannot be
+      // read, and the outer catch would report that instead (#337).
+      const fields = await readFields(app, file, settings).catch(() => ({}));
       return {
         status: "error",
         file: path,
         reason: result.reason,
-        ...(await readFields(app, file, settings)),
+        ...fields,
       };
     }
     return {
@@ -508,7 +512,10 @@ nothing on disk to read back.
 A real run's values are read back from the file, not taken from the pipeline, and an
 `error` from a run that reached the note is read back too. An unanswered `kind` or a
 failed write can leave other fields written, and a skill reading the output should see
-them without opening the note. Under
+them without opening the note. On an `error`, the read-back is a courtesy: if it
+fails, because the note was moved or deleted during the call, the output keeps the
+run's own reason and carries no fields, rather than letting the outer `catch` report
+the read instead (#337). Under
 `preserve` the note holds something other than the model's answer, and the metadata
 cache lags a write that has just landed. The usual read-only route,
 `processFrontMatter` with a callback that changes nothing, is out: it writes back on
@@ -1063,27 +1070,65 @@ A review of Le Guin's The Dispossessed.
 Biome enforces it. The request asks for a `submit_metadata` tool call rather than
 JSON in prose, so the shape is constrained by a schema instead of by hope.
 
-Where the model allows it, the call is _forced_ with `tool_choice`. Some models
-reject a forced `tool_choice` with a 400, so those get `auto` plus a sentence
-appended to the system prompt telling the model to answer only through the tool.
-Those models always think first, and thinking tokens count against `max_tokens`, so
-the auto path also gets a larger output budget (8192 rather than 2048) and low
-effort, to keep the thinking from crowding out the call. The fable
-and mythos families match by prefix, so later releases need no code change; Claude
-Opus 5.5 matches by id, because Claude Opus 5 still accepts forcing.
+What a request sends depends on the model, and each kind of model is one `ModelFamily`
+declaration: forced or auto tool choice, an output budget, and an effort. Where the model
+allows it, the call is _forced_ with `tool_choice`, the stronger guarantee, with a
+2048-token budget and effort `low`. Low was chosen by measuring it on Claude Sonnet 5
+against the default (#343): quality held, and median tokens and latency were unchanged.
 
-`src/adapters/claude.ts` — `AUTO_TOOL_CHOICE_FAMILIES, usesAutoToolChoice`
+Some models reject a forced `tool_choice` with a 400, so those get `auto` plus a sentence
+appended to the system prompt telling the model to answer only through the tool. Those
+models think first, and thinking tokens count against `max_tokens`, so the auto family
+gets 8192 rather than 2048, and low effort keeps the thinking from crowding out the
+call. A third family is forced but sends no effort, because the API rejects effort on
+Claude Haiku 4.5 and Claude Sonnet 4.5, and a saved `claude-haiku-4-5` is still
+accepted.
+
+`src/adapters/claude.ts` — `MODEL_FAMILIES`
 
 ```ts
-const AUTO_TOOL_CHOICE_FAMILIES = /^claude-(?:fable-|mythos-|opus-5-5)/;
+const MODEL_FAMILIES: ReadonlyArray<{ match: RegExp; family: ModelFamily }> = [
+  { match: /^claude-(?:haiku|sonnet)-4-5/, family: NO_EFFORT_FAMILY },
+  {
+    match: /^claude-(?:fable-|mythos-|opus-5-5|sonnet-5-5)/,
+    family: AUTO_FAMILY,
+  },
+];
 
-// Appended to the system prompt on the auto path, where nothing but the
-// instruction makes the model call the tool.
-const TOOL_CALL_INSTRUCTION = `Respond only by calling the ${TOOL_NAME} tool. Do not write a text reply.`;
-
-export function usesAutoToolChoice(model: string): boolean {
-  return AUTO_TOOL_CHOICE_FAMILIES.test(model);
+function modelFamily(model: string): ModelFamily {
+  return (
+    MODEL_FAMILIES.find(({ match }) => match.test(model))?.family ??
+    FORCED_FAMILY
+  );
 }
+```
+
+The first match wins, and any model matched by neither entry is forced. The fable and
+mythos families match by prefix, so later releases need no code change. Claude Opus 5.5
+and Claude Sonnet 5.5 match by version, because Claude Opus 5 and Claude Sonnet 5 still
+accept forcing. `effortFor` is the one answer to what effort a call sends: an override
+where one is given, which only `compare-models --effort` passes, else the family's.
+
+`src/adapters/claude.ts` — `effortFor`
+
+```ts
+export function effortFor(
+  model: string,
+  override?: Effort,
+): Effort | undefined {
+  return override ?? modelFamily(model).effort;
+}
+```
+
+A request gives up after 20 seconds. That is about three times the slowest of 40
+measured calls (6.1 s, on the auto path, which thinks), rounded up and never under
+20 s, so a stalled call releases the notice and the note's lock in about a minute,
+retries included (#345).
+
+`src/adapters/claude.ts` — `REQUEST_TIMEOUT_MS`
+
+```ts
+const REQUEST_TIMEOUT_MS = 20_000;
 ```
 
 Retries are the SDK's alone, pinned at two so a change is deliberate. A rate limit,
@@ -1253,8 +1298,9 @@ function planUpdates(
     });
   }
 
-  // A populated field under `preserve` is left alone — and left alone means
-  // not opening the file at all. processFrontMatter serializes and writes back
+  // willWrite decides: a populated `preserve` field, or a choice field holding
+  // a value off its list, is left alone — and left alone means not opening
+  // the file at all. processFrontMatter serializes and writes back
   // on every call regardless of whether the callback mutated anything, so
   // calling it here cost an mtime bump, a vault modify event and disk I/O per
   // skipped field, per file (#185).
