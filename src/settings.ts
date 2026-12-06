@@ -73,12 +73,6 @@ const MODEL_ID_MAX_LENGTH = 100;
 // each field's facts from its descriptor in FIELDS, so a field is added by
 // declaring it there, not by editing each layer.
 export type MetadataField = "description" | "title" | "eyebrow" | "kind";
-export const METADATA_FIELDS: readonly MetadataField[] = [
-  "description",
-  "title",
-  "eyebrow",
-  "kind",
-];
 
 // Values keyed by field ("title", "eyebrow"), not by the configured
 // frontmatter name. Partial: a field left out has no value in this record.
@@ -88,7 +82,9 @@ export const METADATA_FIELDS: readonly MetadataField[] = [
 export type FieldValues<T = string> = Partial<Record<MetadataField, T>>;
 
 // The settings keys whose values have type T, so a descriptor cannot point a
-// field's name at a boolean or its toggle at a string.
+// field's toggle at a string or its values at a single string. The name and
+// prompt keys are narrowed by spelling too, since every string setting
+// (policy, model, key secret) would otherwise satisfy them.
 type SettingsKey<T> = {
   [K in keyof MetadataToolSettings]: MetadataToolSettings[K] extends T
     ? K
@@ -101,10 +97,10 @@ type SettingsKey<T> = {
 // when none applies (#308, #322).
 export interface FieldDescriptor {
   label: string;
-  nameKey: SettingsKey<string>;
+  nameKey: Extract<SettingsKey<string>, `${string}FieldName`>;
   enableKey: SettingsKey<boolean>;
   policyKey: SettingsKey<WritePolicy>;
-  promptKey: SettingsKey<string>;
+  promptKey: Extract<SettingsKey<string>, `${string}Prompt`>;
   // What the tool schema tells the model the property is.
   schemaDescription: string;
   choice?: {
@@ -157,6 +153,11 @@ export const FIELDS = {
     choice: { valuesKey: "kindValues", allowsNone: false },
   },
 } as const satisfies Record<MetadataField, FieldDescriptor>;
+
+// In prompt order: the order FIELDS declares them. Built from FIELDS so it
+// cannot leave a field out; `satisfies` above keeps FIELDS and MetadataField
+// in step both ways.
+export const METADATA_FIELDS = Object.keys(FIELDS) as readonly MetadataField[];
 
 type Fields = typeof FIELDS;
 type RequiredFacet = Exclude<keyof FieldDescriptor, "choice">;
