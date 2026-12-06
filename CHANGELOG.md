@@ -6,7 +6,7 @@ A run whose answer the note already holds now says so instead of rewriting the n
 
 ### Changed
 
-- **An unchanged answer is not written.** Under `regenerate`, a field whose answer equals what the note holds is left alone, so the file is not rewritten. When every field comes back unchanged, the command says the answer is what the note already holds, and that the request was still billed. The new skip reason is `unchanged`, and a dry run lists those fields under `unchanged`. (#372, #383)
+- **An unchanged answer is not written.** Under `regenerate`, a field whose answer equals what the note holds is left alone, so the file is not rewritten. When nothing is left to write and at least one answer was already there, the command says the answer is what the note already holds, and that the request was still billed. The new skip reason is `unchanged`, and a dry run lists those fields under `unchanged`. (#372, #383)
 - **Sentence-case labels.** The write-policy options are now "Always regenerate" and "Preserve existing", and the truncation methods are "Beginning only", "Beginning and end" and "Headings and summaries". The stored values are the same, so nothing migrates. (#362, #379)
 - **Debug logging says what it logs.** The setting used to promise prompts and responses, which it hasn't logged since structured records. It now names what each request's records carry: note path, model, timing, sizes, token counts and the error. It says that note content and generated metadata are not logged. (#363, #378)
 
@@ -16,7 +16,7 @@ A run whose answer the note already holds now says so instead of rewriting the n
 
 ### Internal
 
-- **One descriptor per field.** `FIELDS` declares each field's label, settings keys, schema description, toggle text, policy reason and choice part. The settings loader, the settings tab, the prompt, the tool schema, the pipeline, the CLI and `compare-models` all read it, and the parallel `FIELD_*_KEY` and `CHOICE_*` maps are gone. Saved `data.json` and the settings tab are byte-identical to 5.3.0's. (#354, #355–#358, #384–#387)
+- **One descriptor per field.** `FIELDS` declares each field's label, settings keys, schema description, toggle text, policy reason and choice part. The settings loader, the settings tab, the prompt, the tool schema, the pipeline, the CLI and `compare-models` all read it, and the parallel `FIELD_*_KEY` and `CHOICE_*` maps are gone. The refactor itself changes neither the saved `data.json` nor the settings tab; the tab's only changes in this release are the labels and the debug-logging text above. (#354, #355–#358, #384–#387)
 - **Renames.** `MetadataTool*` is now `Metadator*`, `testDom.ts` is now `testDoubles.ts`, and the command and CLI shells are now `runCommand` and `runCliGenerate`. (#370, #389)
 - **`bun run check` runs the test suite**, so `bun run build` does too. (#359, #371)
 - **Smaller cleanups:**

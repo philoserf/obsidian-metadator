@@ -708,9 +708,10 @@ error, as a `FrontmatterWriteError`, and an unanswered field rides along in its
 `reason`. Otherwise an unanswered field is the error, carrying
 `UnansweredChoiceError`; everything else was written first, so the call's other fields
 are not thrown away. Otherwise a run that changed the note is `changed`. One that
-changed nothing is `unchanged` when the plan was empty only because every answer was
-already in the note, the model having done its job, and `nothing_written` in any other
-case.
+changed nothing is `unchanged` when the plan was empty and at least one answer was
+already in the note, and `nothing_written` in any other case. An answer dropped before
+planning, blank or off its list, does not stop the first: a run whose only usable answer
+matched the note is `unchanged` even if another field came back empty.
 
 `src/metadata.ts` — `generateMetadataForFile`
 

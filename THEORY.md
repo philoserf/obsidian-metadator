@@ -55,14 +55,14 @@ field holding a value off its list is never written, under either policy (#334).
 decides between the model and a value it could have produced; it does not let the model
 overwrite a value it never could.
 
-**Fields differ in whether "none" is an answer.** Most notes have no `eyebrow`, so an empty
-answer is the usual one and writes nothing. Every note has a `kind`, so an empty answer is
-wrong. The field's descriptor declares which is which (`choice.allowsNone`), as a fact
-about the field and not a setting. A field that must answer is offered no empty value in the schema or the prompt.
-When one comes back without a listed value anyway, validation still drops it quietly,
-because the adapter cannot know whether it mattered. `metadata.ts` can: it reports the
-field as unanswered only if it would have been written, and only after writing the call's
-other fields, which were paid for.
+**Fields differ in whether "none" is an answer.** Most notes have no `eyebrow`, so an
+empty answer is the usual one and writes nothing. Every note has a `kind`, so an empty
+answer is wrong. The field's descriptor declares which is which (`choice.allowsNone`), as
+a fact about the field and not a setting. A field that must answer is offered no empty
+value in the schema or the prompt. When one comes back without a listed value anyway,
+validation still drops it quietly, because the adapter cannot know whether it mattered.
+`metadata.ts` can: it reports the field as unanswered only if it would have been written,
+and only after writing the call's other fields, which were paid for.
 
 **Every write is a scalar.** Tag generation was removed in #310: the plugin neither reads
 nor writes `tags`, and a note keeps whatever it already holds there. The list-valued write
@@ -130,12 +130,12 @@ wording reserved for an unknown _API_ failure — sending the user to check an A
 was fine.
 
 The corollary is `SkipReason`, a closed union of seven outcomes. Three members are
-load-bearing: `nothing_written` and `unchanged` are the only skips that follow a **billed**
-call — the second when the model's answer is what the note already holds, so nothing needed
-writing (#372) — and `locked` the only one meaning "try again in a minute". Before it was a union, those were sentences, and the code
-recovered the distinction by comparing against an exported string constant — a missing case
-in a union wearing a disguise, and one that only ever scaled to the single case someone
-needed.
+load-bearing: `nothing_written` and `unchanged` are the only skips that follow a
+**billed** call — the second when nothing needed writing because an answer was already in
+the note (#372) — and `locked` the only one meaning "try again in a minute". Before it was
+a union, those were sentences, and the code recovered the distinction by comparing against
+an exported string constant — a missing case in a union wearing a disguise, and one that
+only ever scaled to the single case someone needed.
 
 **Prose may be displayed, never matched.** The `error` arm still carries a free-form
 `reason` for display, but a renderer that needs to know _which kind_ of failure occurred
@@ -217,9 +217,9 @@ without them. Schema v8 does the same for the kind keys (#322).
 **Cheap:** a new truncation strategy (a function plus a row in the labels record); a new
 settings option (a field, its default and its normalization in `migrateSettings`, and one
 row in the settings tab's declarative definitions — the label records _are_ the
-enumerations); a new schema migration (one entry keyed by the
-version it produces — and `applyMigrations` throws at load if you bump the version without
-adding it); a new field (its descriptor in `FIELDS`, its settings and defaults, and a
+enumerations); a new schema migration (one entry keyed by the version it produces — and
+`applyMigrations` throws at load if you bump the version without adding it); a new field
+(its name in `MetadataField`, its descriptor in `FIELDS`, its settings and defaults, and a
 schema migration — normalization and the settings tab's rows follow from the descriptor),
 and a new choice field (the same, with a `choice` part naming its values key and whether
 it may answer none). `kind` arrived when each of those was still written by hand; the only

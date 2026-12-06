@@ -59,7 +59,7 @@ One policy per field, because the fields are kept differently: a description is 
 | `eyebrow`     | `regenerate` · `preserve` | `preserve`   |
 | `kind`        | `regenerate` · `preserve` | `preserve`   |
 
-- **`regenerate`** replaces what is there with what the model returned. An answer the note already holds is not written, so the file is left untouched; when that is every answer, the run is skipped as `unchanged`, and the call was still billed.
+- **`regenerate`** replaces what is there with what the model returned. An answer the note already holds is not written, so the file is left untouched; when nothing is left to write and at least one answer was already there, the run is skipped as `unchanged`, and the call was still billed.
 - **`preserve`** writes only when the field is empty, re-checking at write time so a value typed during the request is not clobbered.
 
 `title` defaults to `preserve` because it is frequently kept in sync by another plugin or relied on by a publisher, where a silent rewrite changes a note's public identity.
