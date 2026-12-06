@@ -25,7 +25,8 @@ const TOOL_NAME = "submit_metadata";
 // instruction makes the model call the tool.
 const TOOL_CALL_INSTRUCTION = `Respond only by calling the ${TOOL_NAME} tool. Do not write a text reply.`;
 
-type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+// The SDK's own union, so the levels cannot drift from what the API accepts.
+type Effort = NonNullable<Anthropic.Messages.OutputConfig["effort"]>;
 
 // What the request sends for a family of models, declared in one place so a
 // new model is one entry in MODEL_FAMILIES (#339). maxTokens is the output
@@ -39,14 +40,15 @@ interface ModelFamily {
 }
 
 // Every model not matched below: the tool call is forced, the stronger
-// guarantee, and the model does not think before it, so 2048 tokens is ample.
+// guarantee, within the 2048-token budget this path has always had.
 const FORCED_FAMILY: ModelFamily = { toolChoice: "forced", maxTokens: 2048 };
 
 // Models that reject a forced tool_choice ({type: "tool"}) with a 400. They
 // get tool_choice "auto" plus TOOL_CALL_INSTRUCTION, and they think before
 // answering: thinking tokens count against max_tokens and 2048 leaves too
-// little room for the tool call to land, hence the larger budget, and effort
-// "low", since metadata extraction needs no deep reasoning.
+// little room for the tool call to land, hence the larger budget. Effort is
+// "low" because metadata extraction needs no deep reasoning, and less thinking
+// leaves more of that budget for the tool call itself.
 const AUTO_FAMILY: ModelFamily = {
   toolChoice: "auto",
   maxTokens: 8192,
