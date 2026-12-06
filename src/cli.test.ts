@@ -345,6 +345,8 @@ describe("metadator:generate with the kind field (#322)", () => {
       toolUse({ description: "d", title: "T", kind: "essay" }),
     );
     const expected = await run(makeApp({}), on());
+    expect(expected.status).toBe("error");
+    expect(expected.reason).toContain("kind");
 
     const out = await run(makeApp({ failReads: true }), on());
 
