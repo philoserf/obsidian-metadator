@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { App, TFile } from "obsidian";
-import { getContent } from "./getContent";
+import { getContent, prepareContent } from "./getContent";
 
 describe("getContent", () => {
   function makeVaultApp(content: string) {
@@ -54,5 +54,14 @@ describe("getContent frontmatter handling", () => {
       "heading",
     );
     expect(result).toBe("");
+  });
+});
+
+// What scripts/compare-models.ts calls on a file it read from disk: the same
+// stripping and truncation the plugin applies, with no App in sight.
+describe("prepareContent", () => {
+  test("strips frontmatter, then truncates the body to the limit", () => {
+    const raw = "---\nkind: reference\n---\none two three four five six";
+    expect(prepareContent(raw, 3, "head_only")).toBe("one two three...");
   });
 });

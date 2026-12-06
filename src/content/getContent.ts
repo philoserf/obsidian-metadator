@@ -21,6 +21,17 @@ export async function getContent(
   // (frontmatter writes go through processFrontMatter, which reads its own
   // copy). Obsidian reserves read() for the read side of a modification.
   const raw = await app.vault.cachedRead(file);
+  return prepareContent(raw, limit, method);
+}
+
+// The pure half of getContent: what the model is sent, given the file's text.
+// Separate so scripts/compare-models.ts sends exactly what the plugin sends
+// without an App to read through.
+export function prepareContent(
+  raw: string,
+  limit: number,
+  method: TruncateMethod,
+): string {
   // Stripped before the empty check, so a note that is nothing but frontmatter
   // returns "" rather than a "Body:" section full of YAML.
   let contentStr = stripFrontMatter(raw);
