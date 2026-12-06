@@ -488,7 +488,10 @@ describe("tool_choice by model family", () => {
     ["claude-fable-5-2", "auto"],
     ["claude-fable-6", "auto"],
     ["claude-mythos-5-1", "auto"],
+    ["claude-mythos-6", "auto"],
     ["claude-opus-5-5", "auto"],
+    ["claude-opus-5-5-20261101", "auto"],
+    ["claude-sonnet-5-5-20261101", "auto"],
     // Claude Sonnet 5.5 rejects a forced tool_choice with a 400 (#341).
     ["claude-sonnet-5-5", "auto"],
   ] as const)("%s sends the %s family's request", async (model, family) => {
