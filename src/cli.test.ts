@@ -219,6 +219,23 @@ describe("metadator:generate dry-run", () => {
     });
   });
 
+  test("names the fields whose answer the note already holds (#372)", async () => {
+    mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
+
+    const out = await run(
+      makeApp({ frontmatter: { description: "d" } }),
+      settings({ descriptionPolicy: "regenerate", titlePolicy: "regenerate" }),
+      dryRun,
+    );
+
+    expect(out).toEqual({
+      status: "preview",
+      file: "Inbox/X.md",
+      title: "T",
+      unchanged: ["description"],
+    });
+  });
+
   test("skips like a real run, before any call", async () => {
     const out = await run(
       makeApp({ frontmatter: { title: "Kept", description: "Kept" } }),

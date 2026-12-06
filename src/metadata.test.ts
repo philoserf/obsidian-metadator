@@ -441,6 +441,107 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(writes()).toBe(1);
   });
 
+  test("regenerate does not open the file when the answer matches the note (#372)", async () => {
+    // The same cost as #185, under the other policy: the note already holds
+    // exactly what the model returns, so writing it changes nothing but the
+    // file's mtime, a modify event and a Sync change.
+    const { app, writes } = makeApp({
+      frontmatter: { description: "same", title: "Same" },
+      snapshotCache: true,
+    });
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "same", title: "Same" }),
+    );
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+    );
+
+    expect(writes()).toBe(0);
+    // Its own reason: the model answered, and the answer was already there.
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("a dry run lists a field whose answer matches the note as unchanged (#372)", async () => {
+    const { app } = makeApp({
+      frontmatter: { description: "same", title: "Old" },
+      snapshotCache: true,
+    });
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "same", title: "New" }),
+    );
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+      { dryRun: true },
+    );
+
+    expect(result).toMatchObject({
+      kind: "preview",
+      proposed: { title: "New" },
+      unchanged: ["description"],
+    });
+  });
+
+  test("unchanged is judged on the note after the call, not the snapshot (#372)", async () => {
+    // The snapshot holds the answer, but the user edited the field during the
+    // call. Regenerate's answer must still be written, not dropped as already
+    // there.
+    const { app, fm } = makeApp({
+      frontmatter: { description: "d", title: "T" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.description = "typed during the call";
+      return toolUseResponse({ description: "d", title: "T" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+    );
+
+    expect(fm.description).toBe("d");
+    expect(result).toMatchObject({ kind: "changed" });
+  });
+
+  test("regenerate still writes a value that differs (#372)", async () => {
+    const { app, fm, writes } = makeApp({
+      frontmatter: { description: "old", title: "Same" },
+      snapshotCache: true,
+    });
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "new", title: "Same" }),
+    );
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+    );
+
+    expect(fm.description).toBe("new");
+    expect(writes()).toBe(1);
+    expect(result).toMatchObject({ kind: "changed" });
+  });
+
   test("preserve keeps a field whose value is 0 or false", async () => {
     // Falsy but present. isEmptyValue used to report both as empty, so
     // shouldGenerate sent the note to the API and the update_if_empty re-check

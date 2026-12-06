@@ -27,7 +27,8 @@ import {
 // parse the outcome instead of scraping a sentence. `reason` on a skip is the
 // closed SkipReason union and safe to match; on an error it is prose, for
 // display only. A `preview` (from `dry-run`) carries only the fields the run
-// would write, with the values it would write, and `unanswered` when a field
+// would write, with the values it would write, `unchanged` for fields whose
+// answer the note already holds (#372), and `unanswered` when a field
 // that must answer did not (#322); nothing was written. An error from a run
 // that reached the note also carries what the note now holds, because some
 // fields may have been written before or beside the failure.
@@ -40,6 +41,7 @@ export type CliOutput =
   | ({
       status: "preview";
       file: string;
+      unchanged?: MetadataField[];
       unanswered?: MetadataField[];
     } & FieldValues)
   | ({ status: "error"; file?: string; reason: string } & FieldValues<unknown>);
@@ -196,6 +198,7 @@ export async function generate(
         status: "preview",
         file: path,
         ...preview.proposed,
+        ...(preview.unchanged.length > 0 && { unchanged: preview.unchanged }),
         ...(preview.unanswered.length > 0 && {
           unanswered: preview.unanswered,
         }),
