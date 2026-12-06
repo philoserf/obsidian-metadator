@@ -89,118 +89,119 @@ function readChoiceValues(value: unknown, fallback: string[]): string[] {
 // add an entry [N, fn] and bump CURRENT_SCHEMA_VERSION in settings.ts. Each
 // migration mutates the raw bag in place; trust-boundary normalization runs
 // afterward in migrateSettings.
-const MIGRATIONS: ReadonlyMap<number, (s: Record<string, unknown>) => void> =
-  new Map<number, (s: Record<string, unknown>) => void>([
-    [
-      1,
-      (s) => {
-        // 0 → 1: rename retired model identifiers.
-        if (s.anthropicModel === "claude-sonnet-4-5-20250929") {
-          s.anthropicModel = "claude-sonnet-4-6";
-        }
-        if (s.anthropicModel === "claude-opus-4-5-20251101") {
-          s.anthropicModel = "claude-opus-4-6";
-        }
-      },
-    ],
-    [
-      2,
-      (s) => {
-        // 1 → 2: rename retired model identifiers.
-        if (s.anthropicModel === "claude-sonnet-4-6") {
-          s.anthropicModel = "claude-sonnet-5";
-        }
-        if (s.anthropicModel === "claude-opus-4-6") {
-          s.anthropicModel = "claude-opus-5";
-        }
-        if (s.anthropicModel === "claude-haiku-4-5-20251001") {
-          s.anthropicModel = "claude-haiku-4-5";
-        }
-      },
-    ],
-    [
-      3,
-      (s) => {
-        // 2 → 3: one global updateMethod becomes a policy per field (#252).
-        // The fields are kept differently, and no single enum value could
-        // express "refresh the description" without also meaning "rewrite
-        // every title".
-        //
-        // preserve_existing mapped to leaving every populated field alone, so
-        // every policy becomes `preserve`; always_regenerate mapped to
-        // overwriting, so every policy becomes `regenerate`. Nothing about
-        // that user's runs changes. (This step also set a tags policy; tag
-        // generation is gone since v6, so it no longer does.)
-        //
-        // An absent updateMethod means the bag predates the setting or never
-        // set it, in which case preserve_existing was its effective default.
-        const regenerate = s.updateMethod === "always_regenerate";
-        s.descriptionPolicy = regenerate ? "regenerate" : "preserve";
-        s.titlePolicy = regenerate ? "regenerate" : "preserve";
-        delete s.updateMethod;
-      },
-    ],
-    [
-      4,
-      () => {
-        // 3 → 4: the API key moves from data.json to Obsidian's keychain
-        // (#281). Nothing to rewrite here: normalization drops a plaintext
-        // anthropicApiKey. The bump is what matters — a v3 build syncing this
-        // file goes read-only rather than saving it back without the secret's
-        // ID. The one-time move of the plaintext key into the keychain was
-        // removed on 2026-10-28, once no synced data.json carried one.
-      },
-    ],
-    [
-      5,
-      (s) => {
-        // 4 → 5: the other generated fields get on/off toggles beside
-        // enableTitle (#305). They default on, so an upgrade changes nothing.
-        // The bump is the point, as with v4: a v4 build on another device
-        // (say, the iPad a note is published from) syncing this file would
-        // otherwise save it back without the new keys, silently turning a
-        // switched-off field back on. Seeing a future version, that build goes
-        // read-only instead. (This step also defaulted a tags toggle; tag
-        // generation is gone since v6, so it no longer does.)
-        if (s.enableDescription === undefined) s.enableDescription = true;
-      },
-    ],
-    [
-      6,
-      (s) => {
-        // 5 → 6: tag generation is removed (#310). Its four settings are
-        // deleted here rather than left for normalization to drop, so the
-        // removal is stated once, as a migration. Notes keep whatever tags
-        // they hold — the plugin no longer reads or writes the field. The bump
-        // matters as with v4 and v5: a v5 build syncing this file would
-        // otherwise save the tag keys back with tag generation switched on;
-        // seeing a future version, it goes read-only instead.
-        delete s.tagsFieldName;
-        delete s.enableTags;
-        delete s.tagsPolicy;
-        delete s.tagsPrompt;
-      },
-    ],
-    [
-      7,
-      () => {
-        // 6 → 7: the eyebrow choice field (#308). Nothing to rewrite —
-        // normalization fills its five keys from the defaults, with the field
-        // off. The bump is the point, as with v4 to v6: a v6 build syncing this
-        // file would otherwise save it back without the eyebrow keys,
-        // silently switching the field off on every device; seeing a future
-        // version, it goes read-only instead.
-      },
-    ],
-    [
-      8,
-      () => {
-        // 7 → 8: the kind choice field (#322). A bump only, like v7:
-        // normalization fills kind's five keys with the field off, and a v7
-        // build syncing this file goes read-only rather than drop them.
-      },
-    ],
-  ]);
+type Migration = (s: Record<string, unknown>) => void;
+
+const MIGRATIONS: ReadonlyMap<number, Migration> = new Map<number, Migration>([
+  [
+    1,
+    (s) => {
+      // 0 → 1: rename retired model identifiers.
+      if (s.anthropicModel === "claude-sonnet-4-5-20250929") {
+        s.anthropicModel = "claude-sonnet-4-6";
+      }
+      if (s.anthropicModel === "claude-opus-4-5-20251101") {
+        s.anthropicModel = "claude-opus-4-6";
+      }
+    },
+  ],
+  [
+    2,
+    (s) => {
+      // 1 → 2: rename retired model identifiers.
+      if (s.anthropicModel === "claude-sonnet-4-6") {
+        s.anthropicModel = "claude-sonnet-5";
+      }
+      if (s.anthropicModel === "claude-opus-4-6") {
+        s.anthropicModel = "claude-opus-5";
+      }
+      if (s.anthropicModel === "claude-haiku-4-5-20251001") {
+        s.anthropicModel = "claude-haiku-4-5";
+      }
+    },
+  ],
+  [
+    3,
+    (s) => {
+      // 2 → 3: one global updateMethod becomes a policy per field (#252).
+      // The fields are kept differently, and no single enum value could
+      // express "refresh the description" without also meaning "rewrite
+      // every title".
+      //
+      // preserve_existing mapped to leaving every populated field alone, so
+      // every policy becomes `preserve`; always_regenerate mapped to
+      // overwriting, so every policy becomes `regenerate`. Nothing about
+      // that user's runs changes. (This step also set a tags policy; tag
+      // generation is gone since v6, so it no longer does.)
+      //
+      // An absent updateMethod means the bag predates the setting or never
+      // set it, in which case preserve_existing was its effective default.
+      const regenerate = s.updateMethod === "always_regenerate";
+      s.descriptionPolicy = regenerate ? "regenerate" : "preserve";
+      s.titlePolicy = regenerate ? "regenerate" : "preserve";
+      delete s.updateMethod;
+    },
+  ],
+  [
+    4,
+    () => {
+      // 3 → 4: the API key moves from data.json to Obsidian's keychain
+      // (#281). Nothing to rewrite here: normalization drops a plaintext
+      // anthropicApiKey. The bump is what matters — a v3 build syncing this
+      // file goes read-only rather than saving it back without the secret's
+      // ID. The one-time move of the plaintext key into the keychain was
+      // removed on 2026-10-28, once no synced data.json carried one.
+    },
+  ],
+  [
+    5,
+    (s) => {
+      // 4 → 5: the other generated fields get on/off toggles beside
+      // enableTitle (#305). They default on, so an upgrade changes nothing.
+      // The bump is the point, as with v4: a v4 build on another device
+      // (say, the iPad a note is published from) syncing this file would
+      // otherwise save it back without the new keys, silently turning a
+      // switched-off field back on. Seeing a future version, that build goes
+      // read-only instead. (This step also defaulted a tags toggle; tag
+      // generation is gone since v6, so it no longer does.)
+      if (s.enableDescription === undefined) s.enableDescription = true;
+    },
+  ],
+  [
+    6,
+    (s) => {
+      // 5 → 6: tag generation is removed (#310). Its four settings are
+      // deleted here rather than left for normalization to drop, so the
+      // removal is stated once, as a migration. Notes keep whatever tags
+      // they hold — the plugin no longer reads or writes the field. The bump
+      // matters as with v4 and v5: a v5 build syncing this file would
+      // otherwise save the tag keys back with tag generation switched on;
+      // seeing a future version, it goes read-only instead.
+      delete s.tagsFieldName;
+      delete s.enableTags;
+      delete s.tagsPolicy;
+      delete s.tagsPrompt;
+    },
+  ],
+  [
+    7,
+    () => {
+      // 6 → 7: the eyebrow choice field (#308). Nothing to rewrite —
+      // normalization fills its five keys from the defaults, with the field
+      // off. The bump is the point, as with v4 to v6: a v6 build syncing this
+      // file would otherwise save it back without the eyebrow keys,
+      // silently switching the field off on every device; seeing a future
+      // version, it goes read-only instead.
+    },
+  ],
+  [
+    8,
+    () => {
+      // 7 → 8: the kind choice field (#322). A bump only, like v7:
+      // normalization fills kind's five keys with the field off, and a v7
+      // build syncing this file goes read-only rather than drop them.
+    },
+  ],
+]);
 
 function readSchemaVersion(raw: Record<string, unknown>): number {
   return typeof raw.schemaVersion === "number" &&
@@ -213,10 +214,7 @@ function readSchemaVersion(raw: Record<string, unknown>): number {
 export function applyMigrations(
   raw: Record<string, unknown>,
   fromVersion: number,
-  migrations: ReadonlyMap<
-    number,
-    (s: Record<string, unknown>) => void
-  > = MIGRATIONS,
+  migrations: ReadonlyMap<number, Migration> = MIGRATIONS,
   targetVersion: number = CURRENT_SCHEMA_VERSION,
 ): Record<string, unknown> {
   const migrated: Record<string, unknown> = { ...raw };
@@ -241,7 +239,7 @@ export type MigrationResult =
   | { kind: "missing" }
   | { kind: "future"; loadedSchemaVersion: number };
 
-export function migrateSettings(loaded: unknown | null): MigrationResult {
+export function migrateSettings(loaded: unknown): MigrationResult {
   if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) {
     return { kind: "missing" };
   }

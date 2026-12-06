@@ -85,7 +85,7 @@ function notifyError(error: unknown): void {
 // else-if chain for four of the six, so running it on a fully-populated note
 // produced no notice, no log and no modal — indistinguishable from a broken
 // hotkey (#237).
-function skipNotice(reason: SkipReason): string | undefined {
+function skipNotice(reason: SkipReason): string {
   switch (reason) {
     case "not_markdown":
       return "Current file is not a markdown file";
@@ -144,8 +144,7 @@ export async function generateMetadata(
   }
 
   if (result.kind === "skipped") {
-    const message = skipNotice(result.reason);
-    if (message) new Notice(message);
+    new Notice(skipNotice(result.reason));
     return;
   }
 
