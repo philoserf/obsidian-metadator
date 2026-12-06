@@ -167,8 +167,8 @@ export class MetadataToolSettingTab extends PluginSettingTab {
         key,
         placeholder: DEFAULT_SETTINGS[key],
         ...(disabled && { disabled }),
-        // The two names must differ, or one field's write clobbers the
-        // other's in the note (#200). Checked as if every field were on: an
+        // The names must all differ, or one field's write clobbers another's
+        // in the note (#200). Checked as if every field were on: an
         // inert name that collides would be reset by the load path the moment
         // it was stored (#248), so it is refused here instead.
         validate: (value: string) =>

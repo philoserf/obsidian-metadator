@@ -239,11 +239,12 @@ export const TRUNCATE_METHOD_LABELS: Record<TruncateMethod, string> = {
   heading: "Headings + Summaries",
 };
 
-// One policy per field, because the two fields are kept differently (#252):
+// One policy per field, because the fields are kept differently (#252):
 // `description` is cheap and disposable, so it is fine to replace; `title` is
 // often externally synced and load-bearing, so it defaults to being left
-// alone. One vocabulary for both, so "always regenerate" is a single idea you
-// turn on per field. This record is the enumeration — see the note above
+// alone. eyebrow's and kind's reasons sit with their defaults in
+// DEFAULT_SETTINGS. One vocabulary for all of them, so "always regenerate" is
+// a single idea you turn on per field. This record is the enumeration — see the note above
 // MODEL_OPTION_LABELS.
 export const WRITE_POLICY_LABELS = {
   regenerate: "Always Regenerate",
@@ -263,10 +264,10 @@ export const DEFAULT_SETTINGS: MetadataToolSettings = {
   eyebrowFieldName: "eyebrow",
   kindFieldName: "kind",
 
-  // Off by default: a note's form is a publishing concern, and turning it on
-  // changes what every run asks for.
   enableDescription: true,
   enableTitle: true,
+  // Off by default: a note's form is a publishing concern, and turning it on
+  // changes what every run asks for.
   enableEyebrow: false,
   // Off by default too: the vault's triage and templates set kind today, and
   // an upgrade should not start asking for it unbidden (#322).
