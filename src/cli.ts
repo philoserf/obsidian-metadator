@@ -9,19 +9,17 @@ import { newRequestId } from "./logger";
 import {
   type FileResult,
   generateMetadataForFile,
-  type Proposed,
   skipBeforeCall,
 } from "./metadata";
 import {
   anyFieldEnabled,
   FIELD_NAME_KEY,
+  type FieldValues,
   METADATA_FIELDS,
   type MetadataConfig,
   type MetadataField,
   NO_FIELDS_ENABLED_MESSAGE,
 } from "./settings";
-
-type Fields = Partial<Record<MetadataField, unknown>>;
 
 // What `obsidian metadator:generate` prints: one JSON object, so a skill can
 // parse the outcome instead of scraping a sentence. `reason` on a skip is the
@@ -32,13 +30,17 @@ type Fields = Partial<Record<MetadataField, unknown>>;
 // that reached the note also carries what the note now holds, because some
 // fields may have been written before or beside the failure.
 export type CliOutput =
-  | ({ status: "changed" | "skipped"; file: string; reason?: string } & Fields)
+  | ({
+      status: "changed" | "skipped";
+      file: string;
+      reason?: string;
+    } & FieldValues<unknown>)
   | ({
       status: "preview";
       file: string;
       unanswered?: MetadataField[];
-    } & Proposed)
-  | ({ status: "error"; file?: string; reason: string } & Fields);
+    } & FieldValues)
+  | ({ status: "error"; file?: string; reason: string } & FieldValues<unknown>);
 
 // The Obsidian CLI stops waiting for a handler after roughly 10-20 ms and
 // prints nothing, while the handler finishes in the background (#323). A
@@ -234,7 +236,7 @@ function skipReason(result: FileResult): { reason?: string } {
 function fieldsFrom(
   fm: Record<string, unknown>,
   settings: MetadataConfig,
-): Fields {
+): FieldValues<unknown> {
   return Object.fromEntries(
     METADATA_FIELDS.map((field) => [
       field,
@@ -243,7 +245,11 @@ function fieldsFrom(
   );
 }
 
-function cachedFields(app: App, file: TFile, settings: MetadataConfig): Fields {
+function cachedFields(
+  app: App,
+  file: TFile,
+  settings: MetadataConfig,
+): FieldValues<unknown> {
   if (file.extension !== "md") return {};
   return fieldsFrom(
     app.metadataCache.getFileCache(file)?.frontmatter ?? {},
@@ -259,7 +265,7 @@ async function readFields(
   app: App,
   file: TFile,
   settings: MetadataConfig,
-): Promise<Fields> {
+): Promise<FieldValues<unknown>> {
   if (file.extension !== "md") return {};
   const info = getFrontMatterInfo(await app.vault.read(file));
   const fm: Record<string, unknown> = info.exists
