@@ -55,14 +55,14 @@ field holding a value off its list is never written, under either policy (#334).
 decides between the model and a value it could have produced; it does not let the model
 overwrite a value it never could.
 
-**Fields differ in whether "none" is an answer.** Most notes have no `eyebrow`, so an empty
-answer is the usual one and writes nothing. Every note has a `kind`, so an empty answer is
-wrong. `CHOICE_ALLOWS_NONE` declares which is which, as a fact about the field and not a
-setting. A field that must answer is offered no empty value in the schema or the prompt.
-When one comes back without a listed value anyway, validation still drops it quietly,
-because the adapter cannot know whether it mattered. `metadata.ts` can: it reports the
-field as unanswered only if it would have been written, and only after writing the call's
-other fields, which were paid for.
+**Fields differ in whether "none" is an answer.** Most notes have no `eyebrow`, so an
+empty answer is the usual one and writes nothing. Every note has a `kind`, so an empty
+answer is wrong. The field's descriptor declares which is which (`choice.allowsNone`), as
+a fact about the field and not a setting. A field that must answer is offered no empty
+value in the schema or the prompt. When one comes back without a listed value anyway,
+validation still drops it quietly, because the adapter cannot know whether it mattered.
+`metadata.ts` can: it reports the field as unanswered only if it would have been written,
+and only after writing the call's other fields, which were paid for.
 
 **Every write is a scalar.** Tag generation was removed in #310: the plugin neither reads
 nor writes `tags`, and a note keeps whatever it already holds there. The list-valued write
@@ -129,12 +129,13 @@ frontmatter write produced four notices, and the last called it an "Unexpected e
 wording reserved for an unknown _API_ failure — sending the user to check an API key that
 was fine.
 
-The corollary is `SkipReason`, a closed union of six outcomes. Two members are load-bearing:
-`nothing_written` is the only skip that follows a **billed** call, and `locked` the only one
-meaning "try again in a minute". Before it was a union, those were sentences, and the code
-recovered the distinction by comparing against an exported string constant — a missing case
-in a union wearing a disguise, and one that only ever scaled to the single case someone
-needed.
+The corollary is `SkipReason`, a closed union of seven outcomes. Three members are
+load-bearing: `nothing_written` and `unchanged` are the only skips that follow a
+**billed** call — the second when nothing needed writing because an answer was already in
+the note (#372) — and `locked` the only one meaning "try again in a minute". Before it was
+a union, those were sentences, and the code recovered the distinction by comparing against
+an exported string constant — a missing case in a union wearing a disguise, and one that
+only ever scaled to the single case someone needed.
 
 **Prose may be displayed, never matched.** The `error` arm still carries a free-form
 `reason` for display, but a renderer that needs to know _which kind_ of failure occurred
@@ -157,6 +158,15 @@ preserve policy and then overwritten by the very re-check that exists to prevent
 before the call, by `planUpdates` after it, and by the unanswered check. If any two of
 them answered differently, the plugin would bill a call it then writes nothing from, or
 report a missing `kind` that would never have been written.
+
+**One declaration per field.** Everything the plugin knows about a field — its label, its
+settings keys, what the tool schema tells the model, its settings-tab text, whether it is a
+choice and may answer none — is one entry in `FIELDS` (#354). Before that, the same facts
+sat in parallel maps beside hand-written normalization and hand-written settings rows, and
+a field missing from one of them still compiled. Now `satisfies` checks each entry has
+every facet, each settings key is typed by its value, and the normalization loop and the
+tab's rows are built from the entry, with walk tests that cover a new field unasked. The
+maps were deleted rather than kept as aliases: two names for one fact is how they drift.
 
 **The decision is re-made at write time.** Under `preserve`, whether a field is empty is
 checked again _inside_ `processFrontMatter`, against live frontmatter rather than the
@@ -182,7 +192,7 @@ as title.
 **A newer `data.json` makes this install read-only.** No backup sits behind that rule. The
 decision is in `settingsStore.ts` as a pure function so it can be tested at all.
 
-**The API key is not a setting.** `MetadataToolSettings`, the persisted type, holds only
+**The API key is not a setting.** `MetadatorSettings`, the persisted type, holds only
 the _ID_ of a secret in Obsidian's keychain. `MetadataConfig` is those settings plus the
 resolved key, built in one place — `config()` in `main.ts` — when a command runs, and it is
 the type everything downstream accepts. Keep the two apart: a key on the persisted type is
@@ -207,12 +217,13 @@ without them. Schema v8 does the same for the kind keys (#322).
 **Cheap:** a new truncation strategy (a function plus a row in the labels record); a new
 settings option (a field, its default and its normalization in `migrateSettings`, and one
 row in the settings tab's declarative definitions — the label records _are_ the
-enumerations); a new schema migration (one entry keyed by the
-version it produces — and `applyMigrations` throws at load if you bump the version without
-adding it); a new field (a declaration in `METADATA_FIELDS` and its key maps, its
-settings, a migration and settings-tab rows), and a new choice field (the same plus a
-`CHOICE_VALUES_KEY` entry and a `CHOICE_ALLOWS_NONE` answer). `kind` arrived that way;
-the only new logic it needed was for the one way it differs from `eyebrow`.
+enumerations); a new schema migration (one entry keyed by the version it produces — and
+`applyMigrations` throws at load if you bump the version without adding it); a new field
+(its name in `MetadataField`, its descriptor in `FIELDS`, its settings and defaults, and a
+schema migration — normalization and the settings tab's rows follow from the descriptor),
+and a new choice field (the same, with a `choice` part naming its values key and whether
+it may answer none). `kind` arrived when each of those was still written by hand; the only
+new logic it needed was for the one way it differs from `eyebrow`.
 
 **Expensive, and where an unwitting maintainer does damage:**
 

@@ -28,7 +28,7 @@ There are two ways in.
 1. `metadator:generate` prints `{"status":"started","id":"…","file":"…"}` and the run goes on in the background. When the answer needs no API call — no such file, no key, every enabled field already populated under `preserve`, every field switched off — it prints that final result instead, and nothing is started.
 2. `obsidian metadator:result id=…` prints `{"status":"running","id":"…"}` until the run is done, then its result: one JSON object with `status` (`changed`, `skipped` or `error`), `file`, a `reason` when it did not change, and the note's `title`, `description`, `eyebrow` and `kind` as they stand after the run, plus the `id`. An `error` from a run that reached the note carries them too, since some fields may have been written.
 
-One file per call. Add `dry-run` to see what would be written without writing it: the result's `status` is `preview` and only the fields a run would write appear, with the values it would write, plus `unanswered` when `kind` came back without a listed value. The call is still made and billed. Results are kept in memory, for the last 50 runs, and go when Obsidian reloads the plugin.
+One file per call. Add `dry-run` to see what would be written without writing it: the result's `status` is `preview` and only the fields a run would write appear, with the values it would write, plus `unchanged` for fields whose answer the note already holds and `unanswered` when `kind` came back without a listed value. The call is still made and billed. Results are kept in memory, for the last 50 runs, and go when Obsidian reloads the plugin; a run id is never handed out twice while the plugin is loaded, so an old id reads back as `no run`, never as another note's result.
 
 Both do the same thing. The plugin reads the note body — frontmatter stripped, optionally truncated — and sends it to Claude with a `submit_metadata` tool schema, requiring a structured tool call rather than asking for JSON in prose. The tool's input is type-checked before anything is written, and a response cut off at the token limit is rejected outright instead of writing a half-finished description.
 
@@ -59,7 +59,7 @@ One policy per field, because the fields are kept differently: a description is 
 | `eyebrow`     | `regenerate` · `preserve` | `preserve`   |
 | `kind`        | `regenerate` · `preserve` | `preserve`   |
 
-- **`regenerate`** replaces what is there with what the model returned.
+- **`regenerate`** replaces what is there with what the model returned. An answer the note already holds is not written, so the file is left untouched; when nothing is left to write and at least one answer was already there, the run is skipped as `unchanged`, and the call was still billed.
 - **`preserve`** writes only when the field is empty, re-checking at write time so a value typed during the request is not clobbered.
 
 `title` defaults to `preserve` because it is frequently kept in sync by another plugin or relied on by a publisher, where a silent rewrite changes a note's public identity.
