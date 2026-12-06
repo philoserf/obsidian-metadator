@@ -57,8 +57,16 @@ interface ModelFamily {
 }
 
 // Every model not matched below: the tool call is forced, the stronger
-// guarantee, within the 2048-token budget this path has always had.
-const FORCED_FAMILY: ModelFamily = { toolChoice: "forced", maxTokens: 2048 };
+// guarantee, within the 2048-token budget this path has always had. Effort
+// "low" was chosen by measurement (#344, recorded on #339): on Claude Sonnet 5
+// it kept quality and changed neither tokens nor latency, so it is set to say
+// what this path needs rather than to save anything. Not measured on the other
+// forced models.
+const FORCED_FAMILY: ModelFamily = {
+  toolChoice: "forced",
+  maxTokens: 2048,
+  effort: "low",
+};
 
 // Models that reject a forced tool_choice ({type: "tool"}) with a 400. They
 // get tool_choice "auto" plus TOOL_CALL_INSTRUCTION, and they think before

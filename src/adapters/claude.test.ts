@@ -397,7 +397,7 @@ describe("effort override (#342)", () => {
     return lastRequest();
   }
 
-  test("sets an effort on a forced model, which sends none by default", async () => {
+  test("replaces a forced model's effort", async () => {
     expect((await send("claude-sonnet-5", "high")).output_config).toEqual({
       effort: "high",
     });
@@ -420,7 +420,7 @@ describe("effort override (#342)", () => {
   );
 
   test("effortFor answers what a call sends", () => {
-    expect(effortFor("claude-sonnet-5")).toBeUndefined();
+    expect(effortFor("claude-sonnet-5")).toBe("low");
     expect(effortFor("claude-fable-5-1")).toBe("low");
     expect(effortFor("claude-sonnet-5", "max")).toBe("max");
     expect(effortFor("claude-fable-5-1", "high")).toBe("high");
@@ -449,7 +449,7 @@ describe("tool_choice by model family", () => {
     const req = lastRequest();
     expect(req.tool_choice).toEqual({ type: "tool", name: "submit_metadata" });
     expect(req.system).toBe("system prompt");
-    expect(req.output_config).toBeUndefined();
+    expect(req.output_config).toEqual({ effort: "low" });
   });
 
   test("uses auto tool_choice plus an instruction on the fable family", async () => {
@@ -501,7 +501,8 @@ describe("tool_choice by model family", () => {
       });
       expect(req.system).toBe("system prompt");
       expect(req.max_tokens).toBe(2048);
-      expect("output_config" in req).toBe(false);
+      // Chosen by the comparison recorded on #339 (#344).
+      expect(req.output_config).toEqual({ effort: "low" });
     } else {
       expect(req.tool_choice).toEqual({ type: "auto" });
       expect(req.system).toBe(AUTO_SYSTEM);
