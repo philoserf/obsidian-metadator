@@ -59,9 +59,9 @@ interface ModelFamily {
 // Every model not matched below: the tool call is forced, the stronger
 // guarantee, within the 2048-token budget this path has always had. Effort
 // "low" was chosen by measurement (#344, recorded on #339): on Claude Sonnet 5
-// it kept quality and changed neither tokens nor latency, so it is set to say
-// what this path needs rather than to save anything. Not measured on the other
-// forced models.
+// it kept quality, with median tokens and median latency unchanged, so it says
+// what this path needs rather than saving anything measured. Not measured on
+// the other forced models.
 const FORCED_FAMILY: ModelFamily = {
   toolChoice: "forced",
   maxTokens: 2048,
@@ -85,7 +85,15 @@ const AUTO_FAMILY: ModelFamily = {
 // Sonnet 5.5 match by their version (dated snapshots of them included), not
 // by family, because Claude Opus 5 and Claude Sonnet 5 still accept forcing
 // (#341).
+// Forced, like FORCED_FAMILY, but sending no effort: the API rejects effort on
+// Claude Haiku 4.5 and Claude Sonnet 4.5 with an error, and a saved
+// claude-haiku-4-5 is still accepted (#341). Whether older models accept it is
+// not documented here, so they are left to FORCED_FAMILY until one is seen
+// failing.
+const NO_EFFORT_FAMILY: ModelFamily = { toolChoice: "forced", maxTokens: 2048 };
+
 const MODEL_FAMILIES: ReadonlyArray<{ match: RegExp; family: ModelFamily }> = [
+  { match: /^claude-(?:haiku|sonnet)-4-5/, family: NO_EFFORT_FAMILY },
   {
     match: /^claude-(?:fable-|mythos-|opus-5-5|sonnet-5-5)/,
     family: AUTO_FAMILY,

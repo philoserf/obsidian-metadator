@@ -149,6 +149,8 @@ describe("generateMetadata integration", () => {
   test.each([
     ["claude-sonnet-5", { effort: "low" }],
     ["claude-fable-5-1", { effort: "low" }],
+    // Sends none, so a call site that hard-coded an effort would fail here.
+    ["claude-haiku-4-5", undefined],
   ])("sends %s its family's own effort", async (model, expected) => {
     mockCreate.mockResolvedValueOnce(
       toolUseResponse({ description: "d", title: "t" }),
@@ -161,6 +163,7 @@ describe("generateMetadata integration", () => {
 
     const req = mockCreate.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     expect(req.output_config).toEqual(expected);
+    expect("output_config" in req).toBe(expected !== undefined);
   });
 
   test("skips when no file is open", async () => {

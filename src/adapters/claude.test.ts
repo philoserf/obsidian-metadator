@@ -421,6 +421,7 @@ describe("effort override (#342)", () => {
 
   test("effortFor answers what a call sends", () => {
     expect(effortFor("claude-sonnet-5")).toBe("low");
+    expect(effortFor("claude-haiku-4-5")).toBeUndefined();
     expect(effortFor("claude-fable-5-1")).toBe("low");
     expect(effortFor("claude-sonnet-5", "max")).toBe("max");
     expect(effortFor("claude-fable-5-1", "high")).toBe("high");
@@ -478,7 +479,11 @@ describe("tool_choice by model family", () => {
     ["claude-sonnet-5", "forced"],
     ["claude-haiku-5-5", "forced"],
     ["claude-opus-5", "forced"],
-    ["claude-haiku-4-5", "forced"],
+    // Effort is a 400 on Claude Haiku 4.5 and Claude Sonnet 4.5, and a saved
+    // claude-haiku-4-5 is still accepted (#341), so they send none (#344).
+    ["claude-haiku-4-5", "no-effort"],
+    ["claude-haiku-4-5-20251001", "no-effort"],
+    ["claude-sonnet-4-5", "no-effort"],
     ["claude-fable-5-1", "auto"],
     ["claude-mythos-5-1", "auto"],
     ["claude-opus-5-5", "auto"],
@@ -494,15 +499,19 @@ describe("tool_choice by model family", () => {
     });
 
     const req = lastRequest();
-    if (family === "forced") {
+    if (family === "forced" || family === "no-effort") {
       expect(req.tool_choice).toEqual({
         type: "tool",
         name: "submit_metadata",
       });
       expect(req.system).toBe("system prompt");
       expect(req.max_tokens).toBe(2048);
-      // Chosen by the comparison recorded on #339 (#344).
-      expect(req.output_config).toEqual({ effort: "low" });
+      if (family === "forced") {
+        // Chosen by the comparison recorded on #339 (#344).
+        expect(req.output_config).toEqual({ effort: "low" });
+      } else {
+        expect("output_config" in req).toBe(false);
+      }
     } else {
       expect(req.tool_choice).toEqual({ type: "auto" });
       expect(req.system).toBe(AUTO_SYSTEM);
