@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { App, SettingDefinition, SettingDefinitionGroup } from "obsidian";
-import type MetadataToolPlugin from "./main";
+import type MetadatorPlugin from "./main";
 import {
   DEFAULT_SETTINGS,
   FIELDS,
@@ -11,7 +11,7 @@ import {
 import {
   apiKeyStatus,
   createDebouncer,
-  MetadataToolSettingTab,
+  MetadatorSettingTab,
 } from "./settingsTab";
 
 describe("createDebouncer (#177)", () => {
@@ -95,14 +95,14 @@ describe("createDebouncer (#177)", () => {
 });
 
 // The tab is data (#282), so it is tested as data: no DOM and no Obsidian.
-describe("MetadataToolSettingTab", () => {
+describe("MetadatorSettingTab", () => {
   function makeTab(overrides: Partial<typeof DEFAULT_SETTINGS> = {}) {
     const plugin = {
       settings: { ...DEFAULT_SETTINGS, ...overrides },
       saveSettings: async () => {},
-    } as unknown as MetadataToolPlugin;
+    } as unknown as MetadatorPlugin;
     const app = { secretStorage: { listSecrets: () => [] } } as unknown as App;
-    return { tab: new MetadataToolSettingTab(app, plugin), plugin };
+    return { tab: new MetadatorSettingTab(app, plugin), plugin };
   }
 
   test("an external reload drops a pending save, then re-renders (#292)", async () => {
@@ -128,7 +128,7 @@ describe("MetadataToolSettingTab", () => {
     expect(order).toEqual(["load", "update"]);
   });
 
-  function rows(tab: MetadataToolSettingTab): SettingDefinition[] {
+  function rows(tab: MetadatorSettingTab): SettingDefinition[] {
     return tab
       .getSettingDefinitions()
       .flatMap(
@@ -137,7 +137,7 @@ describe("MetadataToolSettingTab", () => {
       );
   }
 
-  function control(tab: MetadataToolSettingTab, key: string) {
+  function control(tab: MetadatorSettingTab, key: string) {
     for (const r of rows(tab)) {
       if ("control" in r && r.control?.key === key) return r.control;
     }
@@ -145,7 +145,7 @@ describe("MetadataToolSettingTab", () => {
   }
 
   async function validate(
-    tab: MetadataToolSettingTab,
+    tab: MetadatorSettingTab,
     key: string,
     value: string | number,
   ) {
@@ -155,7 +155,7 @@ describe("MetadataToolSettingTab", () => {
     return (await c.validate?.(value as never)) || undefined;
   }
 
-  function isDisabled(tab: MetadataToolSettingTab, key: string): boolean {
+  function isDisabled(tab: MetadatorSettingTab, key: string): boolean {
     const d = (control(tab, key) as { disabled?: boolean | (() => boolean) })
       .disabled;
     return typeof d === "function" ? d() : Boolean(d);

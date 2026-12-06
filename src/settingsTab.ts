@@ -4,7 +4,7 @@ import {
   SecretComponent,
   type SettingDefinitionItem,
 } from "obsidian";
-import type MetadataToolPlugin from "./main";
+import type MetadatorPlugin from "./main";
 import {
   areFieldNamesDistinct,
   CHOICE_VALUE_MAX_LENGTH,
@@ -20,7 +20,7 @@ import {
   MAX_CONTENT_TOKEN_LIMIT,
   METADATA_FIELDS,
   type MetadataField,
-  type MetadataToolSettings,
+  type MetadatorSettings,
   MODEL_OPTION_LABELS,
   PROMPT_MAX_LENGTH,
   TRUNCATE_METHOD_LABELS,
@@ -102,8 +102,8 @@ function splitChoices(value: string): string[] {
 // change to setControlValue. `validate` rejects a value inline and stores
 // nothing — which also retires #203's snap-back: a half-typed value now shows
 // a message instead of being reverted before the user finishes typing.
-export class MetadataToolSettingTab extends PluginSettingTab {
-  plugin: MetadataToolPlugin;
+export class MetadatorSettingTab extends PluginSettingTab {
+  plugin: MetadatorPlugin;
 
   // One debouncer for every field: a burst of keystrokes in a prompt is one
   // disk write, not one per character (#177). Settings change in memory at
@@ -112,7 +112,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     void this.plugin.saveSettings();
   });
 
-  constructor(app: App, plugin: MetadataToolPlugin) {
+  constructor(app: App, plugin: MetadatorPlugin) {
     super(app, plugin);
     this.plugin = plugin;
   }
@@ -277,7 +277,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
-    const settings = (): MetadataToolSettings => this.plugin.settings;
+    const settings = (): MetadatorSettings => this.plugin.settings;
     const truncateOff = () => !settings().truncateContent;
     // A field that is off is never asked for or written, so its name, prompt
     // and policy rows have nothing to configure (#305).

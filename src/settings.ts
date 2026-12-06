@@ -13,7 +13,7 @@ export const MAX_CONTENT_TOKEN_LIMIT = 1_000_000;
 // in settingsMigrate.ts. Each migration's key is the schema version it produces.
 export const CURRENT_SCHEMA_VERSION = 8;
 
-export interface MetadataToolSettings {
+export interface MetadatorSettings {
   schemaVersion: number;
 
   // ID of the API key in Obsidian's secret storage (Settings → Keychain),
@@ -60,8 +60,8 @@ export interface MetadataToolSettings {
 }
 
 // Settings with the API key resolved out of secret storage. Built in one
-// place, MetadataToolPlugin.config(), when a command runs, and never saved.
-export type MetadataConfig = MetadataToolSettings & { anthropicApiKey: string };
+// place, MetadatorPlugin.config(), when a command runs, and never saved.
+export type MetadataConfig = MetadatorSettings & { anthropicApiKey: string };
 
 // Shape of an Anthropic model id, deliberately loose. A well-formed but
 // unknown id reaches the API and fails there with a clear error, which is a
@@ -86,10 +86,8 @@ export type FieldValues<T = string> = Partial<Record<MetadataField, T>>;
 // prompt keys are narrowed by spelling too, since every string setting
 // (policy, model, key secret) would otherwise satisfy them.
 type SettingsKey<T> = {
-  [K in keyof MetadataToolSettings]: MetadataToolSettings[K] extends T
-    ? K
-    : never;
-}[keyof MetadataToolSettings];
+  [K in keyof MetadatorSettings]: MetadatorSettings[K] extends T ? K : never;
+}[keyof MetadatorSettings];
 
 // Everything about one field (#354). Two kinds: a free-text field takes
 // whatever string the model writes; a choice field (one with `choice`) takes
@@ -191,7 +189,7 @@ export type ChoiceValuesKey = Extract<
   { choice: object }
 >["choice"]["valuesKey"];
 // The settings a choice field reads its values from.
-export type ChoiceSettings = Pick<MetadataToolSettings, ChoiceValuesKey>;
+export type ChoiceSettings = Pick<MetadatorSettings, ChoiceValuesKey>;
 
 // Every settings key some field's descriptor names: the per-field settings,
 // as opposed to the plugin-wide ones.
@@ -230,7 +228,7 @@ export function choiceValues(
   return choice ? settings[choice.valuesKey] : undefined;
 }
 
-type FieldToggles = Pick<MetadataToolSettings, FieldKey<"enableKey">>;
+type FieldToggles = Pick<MetadatorSettings, FieldKey<"enableKey">>;
 
 // The one answer to "which fields does a run generate?". The command, the CLI
 // handler, the tool schema, the prompt and the write loop all
@@ -256,7 +254,7 @@ export const NO_FIELDS_ENABLED_MESSAGE =
 // Shared so the load-time and edit-time rules cannot drift apart, the same
 // reason isEmptyValue lives on its own.
 export function areFieldNamesDistinct(
-  names: Pick<MetadataToolSettings, FieldKey<"nameKey">> & FieldToggles,
+  names: Pick<MetadatorSettings, FieldKey<"nameKey">> & FieldToggles,
 ): boolean {
   // Only the names actually in use. A disabled field's name is inert —
   // shouldGenerate does not consult it, buildPrompt omits its instruction, and
@@ -310,7 +308,7 @@ export const WRITE_POLICY_LABELS = {
 
 export type WritePolicy = keyof typeof WRITE_POLICY_LABELS;
 
-export const DEFAULT_SETTINGS: MetadataToolSettings = {
+export const DEFAULT_SETTINGS: MetadatorSettings = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
 
   anthropicApiKeySecret: "",

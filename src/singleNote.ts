@@ -105,7 +105,7 @@ function skipNotice(reason: SkipReason): string {
   }
 }
 
-export async function generateMetadata(
+export async function runCommand(
   app: App,
   settings: MetadataConfig,
   opts: InteractiveGenerateOptions = {},

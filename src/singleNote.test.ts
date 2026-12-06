@@ -5,7 +5,7 @@ import {
   type MetadataConfig,
   NO_FIELDS_ENABLED_MESSAGE,
 } from "./settings";
-import { FakeNotice } from "./testDom";
+import { FakeNotice } from "./testDoubles";
 
 const mockCreate = mock();
 mock.module("@anthropic-ai/sdk", () => {
@@ -21,7 +21,7 @@ mock.module("@anthropic-ai/sdk", () => {
   return { default: Anthropic };
 });
 
-const { generateMetadata } = await import("./singleNote");
+const { runCommand } = await import("./singleNote");
 const { resetClientCache } = await import("./adapters/claude");
 
 beforeEach(() => {
@@ -74,7 +74,7 @@ describe("one write failure is reported once, and named (#239)", () => {
   test("produces exactly one notice, not one per field", async () => {
     mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
 
-    await generateMetadata(makeApp({ failWrites: true }), settings());
+    await runCommand(makeApp({ failWrites: true }), settings());
 
     // Before the split this read four: one per failed field from inside
     // metadata.ts, plus the wrapper's own.
@@ -84,7 +84,7 @@ describe("one write failure is reported once, and named (#239)", () => {
   test("names the write failure instead of calling it an unexpected error", async () => {
     mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
 
-    await generateMetadata(makeApp({ failWrites: true }), settings());
+    await runCommand(makeApp({ failWrites: true }), settings());
 
     const message = shown()[0];
     // "Unexpected error" is the wording reserved for ClaudeApiError kind
@@ -101,7 +101,7 @@ describe("no skip is silent (#237)", () => {
       frontmatter: { description: "d", title: "T" },
     });
 
-    await generateMetadata(
+    await runCommand(
       app,
       settings({
         descriptionPolicy: "preserve",
@@ -121,7 +121,7 @@ describe("no skip is silent (#237)", () => {
       toolUse({ description: "   ", title: "" }),
     );
 
-    await generateMetadata(makeApp({}), settings());
+    await runCommand(makeApp({}), settings());
 
     expect(mockCreate).toHaveBeenCalledTimes(1);
     expect(shown()).toHaveLength(1);
@@ -131,7 +131,7 @@ describe("no skip is silent (#237)", () => {
   test("an answer the note already holds says so, not 'nothing usable' (#372)", async () => {
     mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
 
-    await generateMetadata(
+    await runCommand(
       makeApp({ frontmatter: { description: "d", title: "T" } }),
       settings({ descriptionPolicy: "regenerate", titlePolicy: "regenerate" }),
     );
@@ -142,7 +142,7 @@ describe("no skip is silent (#237)", () => {
   });
 
   test("a missing API key is reported from the typed reason", async () => {
-    await generateMetadata(makeApp({}), settings({ anthropicApiKey: "" }));
+    await runCommand(makeApp({}), settings({ anthropicApiKey: "" }));
 
     expect(shown()).toHaveLength(1);
     expect(shown()[0]).toContain("API key");
@@ -151,14 +151,14 @@ describe("no skip is silent (#237)", () => {
   test("a non-markdown file is reported from the typed reason", async () => {
     const app = makeApp({ file: { extension: "pdf", path: "n.pdf" } });
 
-    await generateMetadata(app, settings());
+    await runCommand(app, settings());
 
     expect(shown()).toHaveLength(1);
     expect(shown()[0]).toContain("markdown");
   });
 
   test("no open file still has its own message", async () => {
-    await generateMetadata(makeApp({ file: null }), settings());
+    await runCommand(makeApp({ file: null }), settings());
 
     expect(shown()).toEqual(["Please open a file first"]);
   });
@@ -168,7 +168,7 @@ describe("no skip is silent (#237)", () => {
 // pipeline would otherwise report sends the user looking at the note (#305).
 describe("both fields disabled", () => {
   test("shows a notice naming the settings and makes no API call", async () => {
-    await generateMetadata(
+    await runCommand(
       makeApp({}),
       settings({
         enableDescription: false,
@@ -187,7 +187,7 @@ describe("a kind the model cannot name (#322)", () => {
       toolUse({ description: "d", title: "T", kind: "essay" }),
     );
 
-    await generateMetadata(makeApp({}), settings({ enableKind: true }));
+    await runCommand(makeApp({}), settings({ enableKind: true }));
 
     expect(shown()).toHaveLength(1);
     const message = shown()[0];

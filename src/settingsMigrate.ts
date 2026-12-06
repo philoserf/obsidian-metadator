@@ -10,7 +10,7 @@ import {
   isModelId,
   MAX_CONTENT_TOKEN_LIMIT,
   METADATA_FIELDS,
-  type MetadataToolSettings,
+  type MetadatorSettings,
   PROMPT_MAX_LENGTH,
   TRUNCATE_METHOD_LABELS,
   WRITE_POLICY_LABELS,
@@ -53,7 +53,7 @@ function readPositiveInt(
 // prototype chain and would accept "toString" as a truncate method.
 function isTruncateMethod(
   value: string,
-): value is MetadataToolSettings["truncateMethod"] {
+): value is MetadatorSettings["truncateMethod"] {
   return Object.hasOwn(TRUNCATE_METHOD_LABELS, value);
 }
 
@@ -236,7 +236,7 @@ export function applyMigrations(
 }
 
 export type MigrationResult =
-  | { kind: "ok"; settings: MetadataToolSettings }
+  | { kind: "ok"; settings: MetadatorSettings }
   | { kind: "missing" }
   | { kind: "future"; loadedSchemaVersion: number };
 
@@ -272,7 +272,7 @@ export function migrateSettings(loaded: unknown): MigrationResult {
   // prompts non-empty and bounded, choice lists cleaned. The cast claims every
   // per-field key before the loop has written it; the key-order tests are
   // what check that it does.
-  const fieldSettings = {} as Pick<MetadataToolSettings, FieldSettingKey>;
+  const fieldSettings = {} as Pick<MetadatorSettings, FieldSettingKey>;
   for (const field of METADATA_FIELDS) {
     const d = FIELDS[field];
     fieldSettings[d.nameKey] = readString(
@@ -301,7 +301,7 @@ export function migrateSettings(loaded: unknown): MigrationResult {
     }
   }
 
-  const assembled: MetadataToolSettings = {
+  const assembled: MetadatorSettings = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     anthropicApiKeySecret: readString(
       migrated.anthropicApiKeySecret,
@@ -336,9 +336,9 @@ export function migrateSettings(loaded: unknown): MigrationResult {
   const normalized = Object.fromEntries(
     Object.keys(DEFAULT_SETTINGS).map((key) => [
       key,
-      assembled[key as keyof MetadataToolSettings],
+      assembled[key as keyof MetadatorSettings],
     ]),
-  ) as unknown as MetadataToolSettings;
+  ) as unknown as MetadatorSettings;
 
   // All reset together. It is the only rule that is order-independent and
   // cannot itself produce a new collision, since the defaults are distinct by

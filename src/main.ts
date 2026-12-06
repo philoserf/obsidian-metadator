@@ -4,15 +4,15 @@ import { clearInFlight } from "./inFlight";
 import {
   DEFAULT_SETTINGS,
   type MetadataConfig,
-  type MetadataToolSettings,
+  type MetadatorSettings,
 } from "./settings";
 import { migrateSettings } from "./settingsMigrate";
 import { decideLoad, decideSave } from "./settingsStore";
-import { MetadataToolSettingTab } from "./settingsTab";
-import { generateMetadata } from "./singleNote";
+import { MetadatorSettingTab } from "./settingsTab";
+import { runCommand } from "./singleNote";
 
-export default class MetadataToolPlugin extends Plugin {
-  override settings: MetadataToolSettings = DEFAULT_SETTINGS;
+export default class MetadatorPlugin extends Plugin {
+  override settings: MetadatorSettings = DEFAULT_SETTINGS;
   // Assigned first thing in onload(), which Obsidian always calls before any
   // command, menu item, or onunload() can run. No field initializer here: it
   // would construct a controller that onload() discards on the next line.
@@ -23,7 +23,7 @@ export default class MetadataToolPlugin extends Plugin {
   // can be tested without a Plugin; this field is only where the answer is
   // kept between the two calls.
   private writesBlocked = false;
-  private settingTab!: MetadataToolSettingTab;
+  private settingTab!: MetadatorSettingTab;
   // CLI runs started and not yet read back, for `metadator:result` (#323).
   private readonly cliRuns = new CliRuns();
 
@@ -35,7 +35,7 @@ export default class MetadataToolPlugin extends Plugin {
       id: "generate-metadata",
       name: "Generate metadata for current note",
       callback: async () => {
-        await generateMetadata(this.app, this.config(), {
+        await runCommand(this.app, this.config(), {
           signal: this.runController.signal,
         });
       },
@@ -82,7 +82,7 @@ export default class MetadataToolPlugin extends Plugin {
       (params) => readResult(params, this.cliRuns),
     );
 
-    this.settingTab = new MetadataToolSettingTab(this.app, this);
+    this.settingTab = new MetadatorSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
   }
 

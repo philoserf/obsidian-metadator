@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, type MetadataToolSettings } from "./settings";
+import { DEFAULT_SETTINGS, type MetadatorSettings } from "./settings";
 import type { MigrationResult } from "./settingsMigrate";
 
 // What the plugin should do with a MigrationResult, as a pure function of it.
@@ -19,7 +19,7 @@ import type { MigrationResult } from "./settingsMigrate";
 // uncovered. The residue is two assignments and a call — thin, but not zero.
 
 export interface LoadDecision {
-  settings: MetadataToolSettings;
+  settings: MetadatorSettings;
   writesBlocked: boolean;
   notice?: string;
 }

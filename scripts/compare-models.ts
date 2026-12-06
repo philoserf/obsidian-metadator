@@ -44,7 +44,7 @@ import {
   enabledFields,
   FIELDS,
   METADATA_FIELDS,
-  type MetadataToolSettings,
+  type MetadatorSettings,
   MODEL_OPTION_LABELS,
 } from "../src/settings";
 import { migrateSettings } from "../src/settingsMigrate";
@@ -118,7 +118,7 @@ function frontMatterOf(raw: string): Record<string, unknown> {
   }
 }
 
-function loadSettings(path: string | undefined): MetadataToolSettings {
+function loadSettings(path: string | undefined): MetadatorSettings {
   if (path === undefined) return DEFAULT_SETTINGS;
   let loaded: unknown;
   try {
@@ -136,9 +136,9 @@ function loadSettings(path: string | undefined): MetadataToolSettings {
 }
 
 function withFields(
-  settings: MetadataToolSettings,
+  settings: MetadatorSettings,
   names: string[],
-): MetadataToolSettings {
+): MetadatorSettings {
   const unknown = names.filter(
     (n) => !(METADATA_FIELDS as readonly string[]).includes(n),
   );

@@ -6,12 +6,12 @@ import {
   type FieldDescriptor,
   MAX_CONTENT_TOKEN_LIMIT,
   METADATA_FIELDS,
-  type MetadataToolSettings,
+  type MetadatorSettings,
   PROMPT_MAX_LENGTH,
 } from "./settings";
 import { applyMigrations, migrateSettings } from "./settingsMigrate";
 
-function ok(loaded: unknown | null): MetadataToolSettings {
+function ok(loaded: unknown | null): MetadatorSettings {
   const result = migrateSettings(loaded);
   if (result.kind !== "ok") {
     throw new Error(`expected kind=ok, got kind=${result.kind}`);
@@ -137,7 +137,7 @@ describe("migrateSettings", () => {
   );
 
   test("preserves valid loaded settings", () => {
-    const validLoaded: MetadataToolSettings = {
+    const validLoaded: MetadatorSettings = {
       schemaVersion: CURRENT_SCHEMA_VERSION,
       anthropicApiKeySecret: "anthropic-api-key",
       anthropicModel: "claude-haiku-4-5",
@@ -265,7 +265,7 @@ describe("migrateSettings", () => {
     ).toBe("claude-sonnet-5");
   });
 
-  test("drops orphan keys not in MetadataToolSettings", () => {
+  test("drops orphan keys not in MetadatorSettings", () => {
     const settings = ok({
       schemaVersion: CURRENT_SCHEMA_VERSION,
       removedFieldFromOldVersion: "legacy",

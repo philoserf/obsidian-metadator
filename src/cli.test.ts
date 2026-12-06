@@ -20,7 +20,7 @@ mock.module("@anthropic-ai/sdk", () => {
   return { default: Anthropic };
 });
 
-const { CliRuns, generate, MAX_CLI_RUNS, readResult, startGenerate } =
+const { CliRuns, runCliGenerate, MAX_CLI_RUNS, readResult, startGenerate } =
   await import("./cli");
 const { resetClientCache } = await import("./adapters/claude");
 
@@ -79,7 +79,9 @@ const settings = (o: Partial<MetadataConfig> = {}) => ({
 
 const run = async (app: App, s: MetadataConfig, params = {}) =>
   JSON.parse(
-    JSON.stringify(await generate(app, s, { path: "Inbox/X.md", ...params })),
+    JSON.stringify(
+      await runCliGenerate(app, s, { path: "Inbox/X.md", ...params }),
+    ),
   );
 
 describe("metadator:generate", () => {
@@ -158,7 +160,7 @@ describe("metadator:generate", () => {
   test("a missing or bare path flag is an error", async () => {
     const app = makeApp({});
     for (const params of [{}, { path: "true" }]) {
-      const out = await generate(app, settings(), params);
+      const out = await runCliGenerate(app, settings(), params);
       expect(out.status).toBe("error");
     }
   });
