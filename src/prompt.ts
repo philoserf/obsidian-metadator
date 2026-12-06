@@ -3,7 +3,7 @@ import {
   enabledFields,
   FIELDS,
   METADATA_FIELDS,
-  type MetadataToolSettings,
+  type MetadatorSettings,
   requiresChoice,
 } from "./settings";
 
@@ -21,7 +21,7 @@ export interface PromptParts {
 // from the request id; the default keeps plain `bun run` scripts working.
 export function buildPrompt(
   contentStr: string,
-  settings: MetadataToolSettings,
+  settings: MetadatorSettings,
   delimiter = "article",
 ): PromptParts {
   const fields = enabledFields(settings);

@@ -31,7 +31,7 @@ const { generateMetadataForFile, stripSurroundingQuotes } = await import(
 // The interactive wrapper is singleNote.ts's, but these suites assert on
 // frontmatter outcomes rather than on notices, so they reach metadata.ts
 // through it. The notice behavior itself is covered in singleNote.test.ts.
-const { generateMetadata } = await import("./singleNote");
+const { runCommand } = await import("./singleNote");
 const { resetClientCache } = await import("./adapters/claude");
 // claude.ts caches one Anthropic client per API key for the whole run, while
 // mock.module is per-file. These suites use colliding keys, so without this a
@@ -121,7 +121,7 @@ function makeSettings(overrides: Partial<MetadataConfig> = {}): MetadataConfig {
   };
 }
 
-describe("generateMetadata integration", () => {
+describe("runCommand integration", () => {
   beforeEach(() => {
     mockCreate.mockClear();
   });
@@ -137,7 +137,7 @@ describe("generateMetadata integration", () => {
     const { app, fm } = makeApp({});
     const settings = makeSettings();
 
-    await generateMetadata(app, settings);
+    await runCommand(app, settings);
 
     expect(fm.description).toBe("A test article");
     expect(fm.title).toBe("Test Title");
@@ -156,7 +156,7 @@ describe("generateMetadata integration", () => {
       toolUseResponse({ description: "d", title: "t" }),
     );
     const { app } = makeApp({});
-    await generateMetadata(
+    await runCommand(
       app,
       makeSettings({ anthropicModel: model, debugLogging: true }),
     );
@@ -171,7 +171,7 @@ describe("generateMetadata integration", () => {
     const settings = makeSettings();
 
     // Should not throw, just show notice
-    await generateMetadata(app, settings);
+    await runCommand(app, settings);
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
@@ -179,7 +179,7 @@ describe("generateMetadata integration", () => {
     const { app } = makeApp({ file: { extension: "pdf" } });
     const settings = makeSettings();
 
-    await generateMetadata(app, settings);
+    await runCommand(app, settings);
     // mockCreate should not be called for non-markdown
   });
 
@@ -187,7 +187,7 @@ describe("generateMetadata integration", () => {
     const { app } = makeApp({});
     const settings = makeSettings({ anthropicApiKey: "" });
 
-    await generateMetadata(app, settings);
+    await runCommand(app, settings);
     // Should not call API without a key
   });
 
@@ -206,7 +206,7 @@ describe("generateMetadata integration", () => {
     });
     const settings = makeSettings(PRESERVE_ALL);
 
-    await generateMetadata(app, settings);
+    await runCommand(app, settings);
 
     // Description should be kept
     expect(fm.description).toBe("existing desc");
@@ -233,7 +233,7 @@ describe("generateMetadata integration", () => {
       titlePolicy: "regenerate",
     });
 
-    await generateMetadata(app, settings);
+    await runCommand(app, settings);
 
     expect(fm.description).toBe("new desc");
     expect(fm.title).toBe("New Title");
@@ -256,7 +256,7 @@ describe("generateMetadata integration", () => {
 
     // The bind #252 exists to break: refreshing one field used to require
     // always_regenerate, which also rewrote every title unconditionally.
-    await generateMetadata(
+    await runCommand(
       app,
       makeSettings({
         descriptionPolicy: "regenerate",
@@ -277,7 +277,7 @@ describe("generateMetadata integration", () => {
     );
 
     const { app, fm } = makeApp({});
-    await generateMetadata(app, makeSettings());
+    await runCommand(app, makeSettings());
 
     expect(fm.title).toBe("Quoted Title");
   });
@@ -288,7 +288,7 @@ describe("generateMetadata integration", () => {
     const { app, fm } = makeApp({});
     const settings = makeSettings({ enableTitle: false });
 
-    await generateMetadata(app, settings);
+    await runCommand(app, settings);
 
     expect(fm.description).toBe("desc");
     expect(fm.title).toBeUndefined();
@@ -301,7 +301,7 @@ describe("generateMetadata integration", () => {
     const controller = new AbortController();
     const { app } = makeApp({});
 
-    await generateMetadata(app, makeSettings(), { signal: controller.signal });
+    await runCommand(app, makeSettings(), { signal: controller.signal });
 
     expect(mockCreate).toHaveBeenCalledWith(
       expect.any(Object),
@@ -316,7 +316,7 @@ describe("generateMetadata integration", () => {
     controller.abort("plugin_unloaded");
     const { app, fm } = makeApp({});
 
-    await generateMetadata(app, makeSettings(), { signal: controller.signal });
+    await runCommand(app, makeSettings(), { signal: controller.signal });
 
     expect(mockCreate).not.toHaveBeenCalled();
     expect(fm.description).toBeUndefined();
@@ -406,7 +406,7 @@ describe("concurrent edits during the API call (#178)", () => {
       });
     });
 
-    await generateMetadata(app, makeSettings(PRESERVE_ALL));
+    await runCommand(app, makeSettings(PRESERVE_ALL));
 
     expect(fm.description).toBe("what the user typed");
     // Fields the user did not touch are still filled in.
@@ -436,7 +436,7 @@ describe("concurrent edits during the API call (#178)", () => {
       }),
     );
 
-    await generateMetadata(app, makeSettings(PRESERVE_ALL));
+    await runCommand(app, makeSettings(PRESERVE_ALL));
 
     expect(writes()).toBe(1);
   });
@@ -579,7 +579,7 @@ describe("concurrent edits during the API call (#178)", () => {
       }),
     );
 
-    await generateMetadata(app, makeSettings(PRESERVE_ALL));
+    await runCommand(app, makeSettings(PRESERVE_ALL));
 
     expect(fm.description).toBe(0);
     expect(fm.title).toBe("Generated Title");
@@ -596,7 +596,7 @@ describe("concurrent edits during the API call (#178)", () => {
       });
     });
 
-    await generateMetadata(
+    await runCommand(
       app,
       makeSettings({
         descriptionPolicy: "regenerate",

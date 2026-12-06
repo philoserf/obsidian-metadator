@@ -51,7 +51,7 @@ export type CliOutput =
 // generation takes seconds, so `metadator:generate` answers at once: with its
 // final JSON when it can tell without a network call, otherwise with
 // `{status: "started", id}`. `metadator:result id=` then prints what
-// generate returned. Runs live in memory only, so nothing syncs.
+// runCliGenerate returned. Runs live in memory only, so nothing syncs.
 export type StartOutput =
   | CliOutput
   | { status: "started"; id: string; file: string };
@@ -89,7 +89,7 @@ export class CliRuns {
       if (oldest === undefined) break;
       this.runs.delete(oldest);
     }
-    // generate() never rejects. An evicted run stays evicted.
+    // runCliGenerate() never rejects. An evicted run stays evicted.
     void work.then((output) => {
       if (this.runs.has(id)) this.runs.set(id, output);
     });
@@ -115,7 +115,7 @@ export function startGenerate(
   if (skip) {
     // Nothing was written, so the cache is as current as the disk, and
     // reading it keeps this answer synchronous. A dry run's skip carries no
-    // fields, as generate's does not.
+    // fields, as runCliGenerate's does not.
     const out: CliOutput = {
       status: "skipped",
       file: file.path,
@@ -126,7 +126,7 @@ export function startGenerate(
     };
     return JSON.stringify(out);
   }
-  const id = runs.start(generate(app, settings, params, signal));
+  const id = runs.start(runCliGenerate(app, settings, params, signal));
   const started: StartOutput = { status: "started", id, file: file.path };
   return JSON.stringify(started);
 }
@@ -185,7 +185,7 @@ function resolveTarget(
 // the key check, the lock and the write policies are all
 // generateMetadataForFile's. It never rejects — a rejection would leave the
 // run "running" forever in CliRuns.
-export async function generate(
+export async function runCliGenerate(
   app: App,
   settings: MetadataConfig,
   params: CliData,

@@ -11,7 +11,7 @@ import {
 // truncateContent: false is a limit of "no limit", which is what -1 means to
 // prepareContent, so the toggle is one argument, not two spellings of the call.
 // Shared by the plugin and scripts/compare-models.ts.
-// Structural, not Pick<MetadataToolSettings>: content/ never imports settings.
+// Structural, not Pick<MetadatorSettings>: content/ never imports settings.
 export function contentLimit(settings: {
   truncateContent: boolean;
   contentTokenLimit: number;
