@@ -6,9 +6,9 @@ A run now reports what happened to each field. A value you type while a run is i
 
 ### Changed
 
-- **The skip reason follows from each field's outcome.** Every field the run was asked to write ends written, kept, blank, answered none, or not reached. `unchanged` now means every field was kept or answered none: the note already held the answer, or you filled a `preserve` field during the call. One blank answer makes the run `nothing_written`. (#390, #396)
+- **The skip reason follows from each field's outcome.** Every field the run was asked to write ends written, kept, blank, answered none, unanswered, failed, or not reached. A run that writes nothing is `unchanged` when every field was kept or answered none: the note already held the answer, or you set the field during the call. It is `nothing_written` when a description or title came back blank. (#390, #396)
 - **A cancel after the call is its own skip reason, `cancelled_after_call`.** Its notice says the request was still billed. (#390, #396)
-- **A dry run lists blank answers** under `missing`, so it predicts a `nothing_written` result. (#390, #396)
+- **A dry run lists blank answers** under `missing`, so a preview that proposes nothing predicts a `nothing_written` result. (#390, #396)
 - **A run that falls short names every reason in one notice.** The reasons are a failed write, fields a cancel never reached, and an unanswered `kind`. The notice gives one sentence per reason and says the request was billed. In the CLI's error `reason`, the reasons are joined with `; ` and fields are named by your note's keys. A cancel before any write, with `kind` unanswered, is now an `error` naming both. (#395, #400)
 
 ### Fixed

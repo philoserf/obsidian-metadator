@@ -133,7 +133,7 @@ The corollary is `SkipReason`, a closed union of eight outcomes. Four members ar
 load-bearing: `nothing_written`, `unchanged` and `cancelled_after_call` are the only skips
 that follow a **billed** call, and `locked` the only one meaning "try again in a minute".
 Which billed skip a run gets follows from what happened to each field (#390): every field
-kept or answered none is `unchanged`, one blank answer is `nothing_written`, and a cancel
+kept or answered none is `unchanged`, one blank description or title is `nothing_written`, and a cancel
 after the call and before any write is `cancelled_after_call`. Before it was
 a union, those were sentences, and the code recovered the distinction by comparing against
 an exported string constant — a missing case in a union wearing a disguise, and one that
