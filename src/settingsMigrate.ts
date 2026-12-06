@@ -6,6 +6,8 @@ import {
   DEFAULT_SETTINGS,
   enabledFields,
   FIELD_NAME_KEY,
+  FIELDS,
+  type FieldSettingKey,
   isModelId,
   MAX_CONTENT_TOKEN_LIMIT,
   METADATA_FIELDS,
@@ -265,6 +267,39 @@ export function migrateSettings(loaded: unknown): MigrationResult {
     DEFAULT_SETTINGS.truncateMethod,
   );
 
+  // Each field's settings, read through its descriptor (#356). The same rules
+  // for every field: names trimmed (the one place both a load and a settings
+  // edit pass through, so " title " cannot become a malformed YAML key, #186),
+  // prompts non-empty and bounded, choice lists cleaned.
+  const fieldSettings = {} as Pick<MetadataToolSettings, FieldSettingKey>;
+  for (const field of METADATA_FIELDS) {
+    const d = FIELDS[field];
+    fieldSettings[d.nameKey] = readString(
+      migrated[d.nameKey],
+      DEFAULT_SETTINGS[d.nameKey],
+      { nonEmpty: true },
+    ).trim();
+    fieldSettings[d.enableKey] = readBoolean(
+      migrated[d.enableKey],
+      DEFAULT_SETTINGS[d.enableKey],
+    );
+    fieldSettings[d.policyKey] = readPolicy(
+      migrated[d.policyKey],
+      DEFAULT_SETTINGS[d.policyKey],
+    );
+    fieldSettings[d.promptKey] = readString(
+      migrated[d.promptKey],
+      DEFAULT_SETTINGS[d.promptKey],
+      { nonEmpty: true, maxLength: PROMPT_MAX_LENGTH },
+    );
+    if ("choice" in d) {
+      fieldSettings[d.choice.valuesKey] = readChoiceValues(
+        migrated[d.choice.valuesKey],
+        DEFAULT_SETTINGS[d.choice.valuesKey],
+      );
+    }
+  }
+
   const normalized: MetadataToolSettings = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     anthropicApiKeySecret: readString(
@@ -276,41 +311,6 @@ export function migrateSettings(loaded: unknown): MigrationResult {
     anthropicModel: isModelId(anthropicModel)
       ? anthropicModel
       : DEFAULT_SETTINGS.anthropicModel,
-    // Field names are trimmed here, the one place both a load and a settings
-    // edit pass through, so " title " cannot become a malformed YAML key (#186).
-    descriptionFieldName: readString(
-      migrated.descriptionFieldName,
-      DEFAULT_SETTINGS.descriptionFieldName,
-      { nonEmpty: true },
-    ).trim(),
-    titleFieldName: readString(
-      migrated.titleFieldName,
-      DEFAULT_SETTINGS.titleFieldName,
-      { nonEmpty: true },
-    ).trim(),
-    eyebrowFieldName: readString(
-      migrated.eyebrowFieldName,
-      DEFAULT_SETTINGS.eyebrowFieldName,
-      { nonEmpty: true },
-    ).trim(),
-    kindFieldName: readString(
-      migrated.kindFieldName,
-      DEFAULT_SETTINGS.kindFieldName,
-      { nonEmpty: true },
-    ).trim(),
-    enableDescription: readBoolean(
-      migrated.enableDescription,
-      DEFAULT_SETTINGS.enableDescription,
-    ),
-    enableTitle: readBoolean(
-      migrated.enableTitle,
-      DEFAULT_SETTINGS.enableTitle,
-    ),
-    enableEyebrow: readBoolean(
-      migrated.enableEyebrow,
-      DEFAULT_SETTINGS.enableEyebrow,
-    ),
-    enableKind: readBoolean(migrated.enableKind, DEFAULT_SETTINGS.enableKind),
     debugLogging: readBoolean(
       migrated.debugLogging,
       DEFAULT_SETTINGS.debugLogging,
@@ -327,46 +327,7 @@ export function migrateSettings(loaded: unknown): MigrationResult {
     truncateMethod: isTruncateMethod(truncateMethodCandidate)
       ? truncateMethodCandidate
       : DEFAULT_SETTINGS.truncateMethod,
-    descriptionPolicy: readPolicy(
-      migrated.descriptionPolicy,
-      DEFAULT_SETTINGS.descriptionPolicy,
-    ),
-    titlePolicy: readPolicy(migrated.titlePolicy, DEFAULT_SETTINGS.titlePolicy),
-    eyebrowPolicy: readPolicy(
-      migrated.eyebrowPolicy,
-      DEFAULT_SETTINGS.eyebrowPolicy,
-    ),
-    kindPolicy: readPolicy(migrated.kindPolicy, DEFAULT_SETTINGS.kindPolicy),
-    descriptionPrompt: readString(
-      migrated.descriptionPrompt,
-      DEFAULT_SETTINGS.descriptionPrompt,
-      { nonEmpty: true, maxLength: PROMPT_MAX_LENGTH },
-    ),
-    titlePrompt: readString(
-      migrated.titlePrompt,
-      DEFAULT_SETTINGS.titlePrompt,
-      {
-        nonEmpty: true,
-        maxLength: PROMPT_MAX_LENGTH,
-      },
-    ),
-    eyebrowPrompt: readString(
-      migrated.eyebrowPrompt,
-      DEFAULT_SETTINGS.eyebrowPrompt,
-      { nonEmpty: true, maxLength: PROMPT_MAX_LENGTH },
-    ),
-    eyebrowValues: readChoiceValues(
-      migrated.eyebrowValues,
-      DEFAULT_SETTINGS.eyebrowValues,
-    ),
-    kindPrompt: readString(migrated.kindPrompt, DEFAULT_SETTINGS.kindPrompt, {
-      nonEmpty: true,
-      maxLength: PROMPT_MAX_LENGTH,
-    }),
-    kindValues: readChoiceValues(
-      migrated.kindValues,
-      DEFAULT_SETTINGS.kindValues,
-    ),
+    ...fieldSettings,
   };
 
   // All reset together. It is the only rule that is order-independent and
