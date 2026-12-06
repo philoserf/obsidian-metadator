@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { App, SettingDefinition, SettingDefinitionGroup } from "obsidian";
 import type MetadataToolPlugin from "./main";
-import { DEFAULT_SETTINGS, PROMPT_MAX_LENGTH } from "./settings";
+import {
+  DEFAULT_SETTINGS,
+  FIELDS,
+  type FieldDescriptor,
+  METADATA_FIELDS,
+  PROMPT_MAX_LENGTH,
+} from "./settings";
 import {
   apiKeyStatus,
   createDebouncer,
@@ -244,37 +250,57 @@ describe("MetadataToolSettingTab", () => {
     expect(isDisabled(tab, "descriptionPrompt")).toBe(false);
   });
 
-  test("each field has a toggle (#305)", () => {
-    const { tab } = makeTab();
-    for (const key of ["enableDescription", "enableTitle"]) {
-      expect(control(tab, key).type).toBe("toggle");
-    }
-  });
+  // Every field, read from its descriptor, so a field added to FIELDS is
+  // covered here without a new test (#357).
+  for (const field of METADATA_FIELDS) {
+    const d: FieldDescriptor = FIELDS[field];
+    const own: string[] = [d.nameKey, d.promptKey, d.policyKey];
+    if (d.choice) own.push(d.choice.valuesKey);
 
-  test("the description toggle disables the description name, prompt and policy (#305)", () => {
-    const { tab } = makeTab({ enableDescription: false });
-    expect(isDisabled(tab, "descriptionFieldName")).toBe(true);
-    expect(isDisabled(tab, "descriptionPrompt")).toBe(true);
-    expect(isDisabled(tab, "descriptionPolicy")).toBe(true);
-    expect(isDisabled(tab, "titlePrompt")).toBe(false);
-  });
+    test(`${field}: a toggle, and a row for each of its settings`, () => {
+      const { tab } = makeTab();
+      expect(control(tab, d.enableKey).type).toBe("toggle");
+      // The field's own group holds its toggle and exactly its own rows: a
+      // values row only when the field has a choice part.
+      const group = tab
+        .getSettingDefinitions()
+        .find((g) => (g as SettingDefinitionGroup).heading === d.label) as
+        | SettingDefinitionGroup
+        | undefined;
+      const keys = ((group?.items ?? []) as SettingDefinition[]).flatMap((r) =>
+        "control" in r && r.control ? [r.control.key] : [],
+      );
+      const inGroup = own.filter((k) => k !== d.policyKey);
+      expect(keys.sort()).toEqual([d.enableKey, ...inGroup].sort());
+    });
 
-  test("the kind toggle disables kind's name, values, prompt and policy (#322)", () => {
-    const { tab } = makeTab({ enableKind: false });
-    for (const key of [
-      "kindFieldName",
-      "kindValues",
-      "kindPrompt",
-      "kindPolicy",
-    ]) {
-      expect(isDisabled(tab, key)).toBe(true);
-    }
+    test(`${field}: its toggle disables exactly its own rows`, () => {
+      const off = makeTab({ [d.enableKey]: false }).tab;
+      for (const key of own) expect(isDisabled(off, key)).toBe(true);
+      const on = makeTab({ [d.enableKey]: true }).tab;
+      for (const key of own) expect(isDisabled(on, key)).toBe(false);
+      // No other field's rows follow this toggle.
+      const onlyThisOff = makeTab({
+        ...Object.fromEntries(
+          METADATA_FIELDS.map((f) => [FIELDS[f].enableKey, f !== field]),
+        ),
+      }).tab;
+      for (const other of METADATA_FIELDS.filter((f) => f !== field)) {
+        const o: FieldDescriptor = FIELDS[other];
+        const keys: string[] = [o.nameKey, o.promptKey, o.policyKey];
+        if (o.choice) keys.push(o.choice.valuesKey);
+        for (const key of keys)
+          expect(isDisabled(onlyThisOff, key)).toBe(false);
+      }
+    });
+  }
+
+  test("a values row states whether its field may answer none (#322)", () => {
     const on = makeTab({ enableKind: true }).tab;
     const desc = (key: string) =>
       rows(on).find((r) => "control" in r && r.control?.key === key)?.desc;
     expect(desc("kindValues")).not.toContain("or none");
     expect(desc("eyebrowValues")).toContain("or none");
-    expect(isDisabled(on, "kindValues")).toBe(false);
     expect(on.getControlValue("kindValues")).toBe(
       "reference, writing, principle, config, project, log",
     );

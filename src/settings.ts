@@ -103,6 +103,10 @@ export interface FieldDescriptor {
   promptKey: Extract<SettingsKey<string>, `${string}Prompt`>;
   // What the tool schema tells the model the property is.
   schemaDescription: string;
+  // The settings tab's text for this field's toggle, and why its write policy
+  // defaults as it does, where that needs saying.
+  toggleDescription: string;
+  policyReason?: string;
   choice?: {
     valuesKey: SettingsKey<string[]>;
     // Whether "none" is an answer. Most notes have no eyebrow, so none is the
@@ -122,6 +126,8 @@ export const FIELDS = {
     promptKey: "descriptionPrompt",
     schemaDescription:
       "Brief summary of the article. Follow the user's description instructions.",
+    toggleDescription:
+      "Generate description metadata. When off, a description is not requested and an existing value is left as it is.",
   },
   title: {
     label: "Title",
@@ -131,6 +137,10 @@ export const FIELDS = {
     promptKey: "titlePrompt",
     schemaDescription:
       "Concise title for the article. Follow the user's title instructions.",
+    toggleDescription:
+      "Generate title metadata. When off, a title is not requested and an existing value is left as it is.",
+    policyReason:
+      '"Preserve existing" is the default because a title is often kept in sync by another plugin or relied on by a publisher.',
   },
   eyebrow: {
     label: "Eyebrow",
@@ -140,6 +150,10 @@ export const FIELDS = {
     promptKey: "eyebrowPrompt",
     schemaDescription:
       "The article's form. Follow the user's eyebrow instructions; an empty string means none applies.",
+    toggleDescription:
+      "Name a note's form from a fixed list, such as Poem, Fiction or Quotation, and write nothing when none applies. When off, an eyebrow is not requested and an existing value is left as it is.",
+    policyReason:
+      '"Preserve existing" is the default because a form set by hand is a decision.',
     choice: { valuesKey: "eyebrowValues", allowsNone: true },
   },
   kind: {
@@ -150,6 +164,10 @@ export const FIELDS = {
     promptKey: "kindPrompt",
     schemaDescription:
       "What the note is. Follow the user's kind instructions; one value always applies.",
+    toggleDescription:
+      "Name what a note is from a fixed list, such as reference, writing or project. Every note has one, so the model must choose a value; when it names none from the list, kind is not written and the run says so. When off, a kind is not requested and an existing value is left as it is.",
+    policyReason:
+      '"Preserve existing" is the default because triage and templates set kind. To check an existing kind, switch to "Always regenerate" and use a dry run.',
     choice: { valuesKey: "kindValues", allowsNone: false },
   },
 } as const satisfies Record<MetadataField, FieldDescriptor>;
@@ -160,7 +178,7 @@ export const FIELDS = {
 export const METADATA_FIELDS = Object.keys(FIELDS) as readonly MetadataField[];
 
 type Fields = typeof FIELDS;
-type RequiredFacet = Exclude<keyof FieldDescriptor, "choice">;
+type RequiredFacet = Exclude<keyof FieldDescriptor, "choice" | "policyReason">;
 type FieldMap<K extends RequiredFacet> = {
   readonly [F in MetadataField]: Fields[F][K];
 };
