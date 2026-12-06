@@ -67,6 +67,18 @@ export const MAX_CLI_RUNS = 50;
 export class CliRuns {
   private readonly runs = new Map<string, CliOutput | "running">();
 
+  // The id generator is the logger's, whose tolerance for collisions is a
+  // log-reading argument (the file path tells two records apart). Here the id
+  // is the only key, so a repeat is drawn again rather than tolerated (#376).
+  constructor(private readonly draw: () => string = newRequestId) {}
+
+  // An id no run in this map holds.
+  newId(): string {
+    let id = this.draw();
+    while (this.runs.has(id)) id = this.draw();
+    return id;
+  }
+
   start(id: string, work: Promise<CliOutput>): void {
     this.runs.set(id, "running");
     while (this.runs.size > MAX_CLI_RUNS) {
@@ -110,7 +122,7 @@ export function startGenerate(
     };
     return JSON.stringify(out);
   }
-  const id = newRequestId();
+  const id = runs.newId();
   runs.start(id, generate(app, settings, params, signal));
   const started: StartOutput = { status: "started", id, file: file.path };
   return JSON.stringify(started);
