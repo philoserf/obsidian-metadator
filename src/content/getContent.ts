@@ -1,6 +1,6 @@
 import type { App, TFile } from "obsidian";
 import { stripFrontMatter } from "./frontmatter";
-import { tokenize } from "./tokens";
+import { type Token, tokenize } from "./tokens";
 import {
   type TruncateMethod,
   truncateHeading,
@@ -35,6 +35,18 @@ export async function getContent(
   return prepareContent(raw, limit, method);
 }
 
+// One strategy per method. Keyed by TruncateMethod, so a method added to the
+// union without a strategy here fails the typecheck instead of sending the
+// note untruncated (#360).
+const TRUNCATE: Record<
+  TruncateMethod,
+  (source: string, tokens: Token[], limit: number) => string
+> = {
+  head_only: truncateHeadOnly,
+  head_tail: truncateHeadTail,
+  heading: truncateHeading,
+};
+
 // The pure half of getContent: what the model is sent, given the file's text.
 // Separate so scripts/compare-models.ts sends exactly what the plugin sends
 // without an App to read through.
@@ -45,7 +57,7 @@ export function prepareContent(
 ): string {
   // Stripped before the empty check, so a note that is nothing but frontmatter
   // returns "" rather than a "Body:" section full of YAML.
-  let contentStr = stripFrontMatter(raw);
+  const contentStr = stripFrontMatter(raw);
 
   if (contentStr.trim().length === 0) {
     return "";
@@ -56,16 +68,7 @@ export function prepareContent(
   }
 
   const tokens = tokenize(contentStr);
-
-  if (tokens.length > limit) {
-    if (method === "head_tail") {
-      contentStr = truncateHeadTail(contentStr, tokens, limit);
-    } else if (method === "head_only") {
-      contentStr = truncateHeadOnly(contentStr, tokens, limit);
-    } else if (method === "heading") {
-      contentStr = truncateHeading(contentStr, tokens, limit);
-    }
-  }
-
-  return contentStr;
+  return tokens.length > limit
+    ? TRUNCATE[method](contentStr, tokens, limit)
+    : contentStr;
 }
