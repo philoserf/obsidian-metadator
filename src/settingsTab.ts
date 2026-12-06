@@ -10,13 +10,15 @@ import {
   CHOICE_VALUE_MAX_LENGTH,
   CHOICE_VALUES_KEY,
   CHOICE_VALUES_MAX,
-  type ChoiceField,
   type ChoiceValuesKey,
   DEFAULT_SETTINGS,
   type FIELD_NAME_KEY,
   type FIELD_PROMPT_KEY,
+  FIELDS,
+  type FieldDescriptor,
   isModelId,
   MAX_CONTENT_TOKEN_LIMIT,
+  METADATA_FIELDS,
   type MetadataField,
   type MetadataToolSettings,
   MODEL_OPTION_LABELS,
@@ -28,6 +30,11 @@ import {
 import { migrateSettings } from "./settingsMigrate";
 
 export const SETTINGS_SAVE_DEBOUNCE_MS = 400;
+
+// Every write-policy row starts with this; a field's descriptor may add why
+// its default is what it is.
+const POLICY_TEXT =
+  '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty.';
 
 // Extracted so the timing is testable without rendering a settings tab.
 export function createDebouncer(
@@ -175,10 +182,9 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           areFieldNamesDistinct({
             ...this.plugin.settings,
             [key]: value.trim() || DEFAULT_SETTINGS[key],
-            enableDescription: true,
-            enableTitle: true,
-            enableEyebrow: true,
-            enableKind: true,
+            ...Object.fromEntries(
+              METADATA_FIELDS.map((f) => [FIELDS[f].enableKey, true]),
+            ),
           })
             ? undefined
             : `Must differ from the other frontmatter field names.`,
@@ -202,8 +208,12 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     };
   }
 
-  private choices(label: string, field: ChoiceField, disabled?: () => boolean) {
-    const key: ChoiceValuesKey = CHOICE_VALUES_KEY[field];
+  private choices(
+    label: string,
+    field: MetadataField,
+    key: ChoiceValuesKey,
+    disabled?: () => boolean,
+  ) {
     return {
       name: `${label} values`,
       desc: requiresChoice(field)
@@ -228,6 +238,41 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     };
   }
 
+  private policy(field: MetadataField, disabled: () => boolean) {
+    const d: FieldDescriptor = FIELDS[field];
+    return {
+      name: `${d.label} write policy`,
+      desc: d.policyReason ? `${POLICY_TEXT} ${d.policyReason}` : POLICY_TEXT,
+      control: {
+        type: "dropdown" as const,
+        key: d.policyKey,
+        options: WRITE_POLICY_LABELS,
+        disabled,
+      },
+    };
+  }
+
+  // One field's group: its toggle, then the rows the toggle governs.
+  private fieldGroup(field: MetadataField, disabled: () => boolean) {
+    const d: FieldDescriptor = FIELDS[field];
+    return {
+      type: "group" as const,
+      heading: d.label,
+      items: [
+        {
+          name: `Enable ${d.label.toLowerCase()}`,
+          desc: d.toggleDescription,
+          control: { type: "toggle" as const, key: d.enableKey },
+        },
+        this.fieldName(d.label, d.nameKey, disabled),
+        ...(d.choice
+          ? [this.choices(d.label, field, d.choice.valuesKey, disabled)]
+          : []),
+        this.prompt(d.label, d.promptKey, disabled),
+      ],
+    };
+  }
+
   private boundedInt(max: number) {
     return (value: number) =>
       Number.isInteger(value) && value > 0 && value <= max
@@ -240,10 +285,8 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     const truncateOff = () => !settings().truncateContent;
     // A field that is off is never asked for or written, so its name, prompt
     // and policy rows have nothing to configure (#305).
-    const descriptionOff = () => !settings().enableDescription;
-    const titleOff = () => !settings().enableTitle;
-    const eyebrowOff = () => !settings().enableEyebrow;
-    const kindOff = () => !settings().enableKind;
+    const fieldOff = (field: MetadataField) => () =>
+      !settings()[FIELDS[field].enableKey];
 
     return [
       {
@@ -313,46 +356,9 @@ export class MetadataToolSettingTab extends PluginSettingTab {
         type: "group",
         heading: "Write policy",
         items: [
-          {
-            name: "Description write policy",
-            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty.',
-            control: {
-              type: "dropdown",
-              key: "descriptionPolicy",
-              options: WRITE_POLICY_LABELS,
-              disabled: descriptionOff,
-            },
-          },
-          {
-            name: "Title write policy",
-            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty. "Preserve existing" is the default because a title is often kept in sync by another plugin or relied on by a publisher.',
-            control: {
-              type: "dropdown",
-              key: "titlePolicy",
-              options: WRITE_POLICY_LABELS,
-              disabled: titleOff,
-            },
-          },
-          {
-            name: "Eyebrow write policy",
-            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty. "Preserve existing" is the default because a form set by hand is a decision.',
-            control: {
-              type: "dropdown",
-              key: "eyebrowPolicy",
-              options: WRITE_POLICY_LABELS,
-              disabled: eyebrowOff,
-            },
-          },
-          {
-            name: "Kind write policy",
-            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty. "Preserve existing" is the default because triage and templates set kind. To check an existing kind, switch to "Always regenerate" and use a dry run.',
-            control: {
-              type: "dropdown",
-              key: "kindPolicy",
-              options: WRITE_POLICY_LABELS,
-              disabled: kindOff,
-            },
-          },
+          ...METADATA_FIELDS.map((field) =>
+            this.policy(field, fieldOff(field)),
+          ),
           {
             name: "Truncate content",
             desc: "Limit content sent to the API to reduce costs.",
@@ -383,60 +389,9 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           },
         ],
       },
-      {
-        type: "group",
-        heading: "Description",
-        items: [
-          {
-            name: "Enable description",
-            desc: "Generate description metadata. When off, a description is not requested and an existing value is left as it is.",
-            control: { type: "toggle", key: "enableDescription" },
-          },
-          this.fieldName("Description", "descriptionFieldName", descriptionOff),
-          this.prompt("Description", "descriptionPrompt", descriptionOff),
-        ],
-      },
-      {
-        type: "group",
-        heading: "Title",
-        items: [
-          {
-            name: "Enable title",
-            desc: "Generate title metadata. When off, a title is not requested and an existing value is left as it is.",
-            control: { type: "toggle", key: "enableTitle" },
-          },
-          this.fieldName("Title", "titleFieldName", titleOff),
-          this.prompt("Title", "titlePrompt", titleOff),
-        ],
-      },
-      {
-        type: "group",
-        heading: "Eyebrow",
-        items: [
-          {
-            name: "Enable eyebrow",
-            desc: "Name a note's form from a fixed list, such as Poem, Fiction or Quotation, and write nothing when none applies. When off, an eyebrow is not requested and an existing value is left as it is.",
-            control: { type: "toggle", key: "enableEyebrow" },
-          },
-          this.fieldName("Eyebrow", "eyebrowFieldName", eyebrowOff),
-          this.choices("Eyebrow", "eyebrow", eyebrowOff),
-          this.prompt("Eyebrow", "eyebrowPrompt", eyebrowOff),
-        ],
-      },
-      {
-        type: "group",
-        heading: "Kind",
-        items: [
-          {
-            name: "Enable kind",
-            desc: "Name what a note is from a fixed list, such as reference, writing or project. Every note has one, so the model must choose a value; when it names none from the list, kind is not written and the run says so. When off, a kind is not requested and an existing value is left as it is.",
-            control: { type: "toggle", key: "enableKind" },
-          },
-          this.fieldName("Kind", "kindFieldName", kindOff),
-          this.choices("Kind", "kind", kindOff),
-          this.prompt("Kind", "kindPrompt", kindOff),
-        ],
-      },
+      ...METADATA_FIELDS.map((field) =>
+        this.fieldGroup(field, fieldOff(field)),
+      ),
     ];
   }
 }

@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { App, SettingDefinition, SettingDefinitionGroup } from "obsidian";
 import type MetadataToolPlugin from "./main";
-import { DEFAULT_SETTINGS, PROMPT_MAX_LENGTH } from "./settings";
+import {
+  DEFAULT_SETTINGS,
+  FIELDS,
+  type FieldDescriptor,
+  METADATA_FIELDS,
+  PROMPT_MAX_LENGTH,
+} from "./settings";
 import {
   apiKeyStatus,
   createDebouncer,
@@ -243,6 +249,47 @@ describe("MetadataToolSettingTab", () => {
     expect(isDisabled(tab, "titlePolicy")).toBe(true);
     expect(isDisabled(tab, "descriptionPrompt")).toBe(false);
   });
+
+  // Every field, read from its descriptor, so a field added to FIELDS is
+  // covered here without a new test (#357).
+  for (const field of METADATA_FIELDS) {
+    const d: FieldDescriptor = FIELDS[field];
+    const own: string[] = [d.nameKey, d.promptKey, d.policyKey];
+    if (d.choice) own.push(d.choice.valuesKey);
+
+    test(`${field}: a toggle, and a row for each of its settings`, () => {
+      const { tab } = makeTab();
+      expect(control(tab, d.enableKey).type).toBe("toggle");
+      for (const key of own) expect(control(tab, key).key).toBe(key);
+      const keys = rows(tab).flatMap((r) =>
+        "control" in r && r.control ? [r.control.key] : [],
+      );
+      const choiceKeys = Object.values(FIELDS).flatMap((f) => {
+        const c: FieldDescriptor["choice"] = (f as FieldDescriptor).choice;
+        return c ? [c.valuesKey] : [];
+      });
+      // A values row exactly when the field has a choice part.
+      expect(choiceKeys.filter((k) => keys.includes(k))).toEqual(choiceKeys);
+    });
+
+    test(`${field}: its toggle disables exactly its own rows`, () => {
+      const off = makeTab({ [d.enableKey]: false }).tab;
+      for (const key of own) expect(isDisabled(off, key)).toBe(true);
+      const on = makeTab({ [d.enableKey]: true }).tab;
+      for (const key of own) expect(isDisabled(on, key)).toBe(false);
+      // Another field's rows do not follow this toggle.
+      const other = METADATA_FIELDS.find((f) => f !== field);
+      if (other) {
+        expect(
+          isDisabled(
+            makeTab({ [d.enableKey]: false, [FIELDS[other].enableKey]: true })
+              .tab,
+            FIELDS[other].promptKey,
+          ),
+        ).toBe(false);
+      }
+    });
+  }
 
   test("each field has a toggle (#305)", () => {
     const { tab } = makeTab();
