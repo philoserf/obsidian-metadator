@@ -85,8 +85,9 @@ export const METADATA_FIELDS: readonly MetadataField[] = [
 
 // Values keyed by field ("title", "eyebrow"), not by the configured
 // frontmatter name. Partial: a field left out has no value in this record.
-// The model's answer, a dry run's plan and the CLI's read-back are all this
-// shape, so it has one name (#361).
+// T defaults to string: the model's answer and a dry run's plan. The CLI's
+// read-back of the note is FieldValues<unknown>, since a frontmatter value can
+// be a list or a number. One name for all three (#361).
 export type FieldValues<T = string> = Partial<Record<MetadataField, T>>;
 
 export const FIELD_LABEL = {
