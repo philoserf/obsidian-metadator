@@ -304,7 +304,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           },
           {
             name: "Debug logging",
-            desc: "Log prompts and responses to the developer console (View → Toggle Developer Tools).",
+            desc: "Log each API request's note path, model, timing, sizes and token counts, and the error when one fails, to the developer console under [Metadator] (View → Toggle Developer Tools). Note content and generated metadata are not logged. Failed writes and failed runs are logged whether this is on or not.",
             control: { type: "toggle", key: "debugLogging" },
           },
         ],
