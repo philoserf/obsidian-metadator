@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { App, TFile } from "obsidian";
+import { isEmptyValue } from "../emptyValue";
 import { updateFrontMatter } from "./frontmatter";
+
+const always = () => true;
+const ifEmpty = (live: Record<string, unknown>) =>
+  isEmptyValue(live.description);
 
 function makeApp(initial: Record<string, unknown> = {}): {
   app: App;
@@ -21,89 +26,107 @@ function makeApp(initial: Record<string, unknown> = {}): {
 }
 
 describe("updateFrontMatter", () => {
-  test("update: overwrites an existing value", async () => {
+  test("always: overwrites an existing value", async () => {
     const { app, fm } = makeApp({ description: "old" });
     await updateFrontMatter(
       app,
       {} as TFile,
       "description",
       "new value",
-      "update",
+      always,
     );
     expect(fm.description).toBe("new value");
   });
 
-  test("update: returns false when value is unchanged", async () => {
+  test("always: returns false when value is unchanged", async () => {
     const { app } = makeApp({ description: "same" });
     const changed = await updateFrontMatter(
       app,
       {} as TFile,
       "description",
       "same",
-      "update",
+      always,
     );
     expect(changed).toBe(false);
   });
 
-  test("update: returns true when value differs", async () => {
+  test("always: returns true when value differs", async () => {
     const { app } = makeApp({ description: "old" });
     const changed = await updateFrontMatter(
       app,
       {} as TFile,
       "description",
       "new",
-      "update",
+      always,
     );
     expect(changed).toBe(true);
   });
 
-  test("update_if_empty: writes when the live value is empty", async () => {
+  test("if empty: writes when the live value is empty", async () => {
     const { app, fm } = makeApp({ description: "" });
     const changed = await updateFrontMatter(
       app,
       {} as TFile,
       "description",
       "generated",
-      "update_if_empty",
+      ifEmpty,
     );
     expect(fm.description).toBe("generated");
     expect(changed).toBe(true);
   });
 
-  test("update_if_empty: writes when the field is absent", async () => {
+  test("if empty: writes when the field is absent", async () => {
     const { app, fm } = makeApp({});
     const changed = await updateFrontMatter(
       app,
       {} as TFile,
       "description",
       "generated",
-      "update_if_empty",
+      ifEmpty,
     );
     expect(fm.description).toBe("generated");
     expect(changed).toBe(true);
   });
 
-  test("update_if_empty: leaves a populated live value alone", async () => {
+  test("if empty: leaves a populated live value alone", async () => {
     const { app, fm } = makeApp({ description: "user text" });
     const changed = await updateFrontMatter(
       app,
       {} as TFile,
       "description",
       "generated",
-      "update_if_empty",
+      ifEmpty,
     );
     expect(fm.description).toBe("user text");
     expect(changed).toBe(false);
   });
 
-  test("update_if_empty: treats a whitespace-only value as empty", async () => {
+  test("refuses when the predicate refuses, given the live frontmatter", async () => {
+    const { app, fm } = makeApp({ kind: "journal" });
+    let seen: unknown;
+    const changed = await updateFrontMatter(
+      app,
+      {} as TFile,
+      "kind",
+      "note",
+      (live) => {
+        seen = live.kind;
+        return false;
+      },
+    );
+    expect(seen).toBe("journal");
+    expect(fm.kind).toBe("journal");
+    expect(changed).toBe(false);
+  });
+
+  test("if empty: treats a whitespace-only value as empty", async () => {
     const { app, fm } = makeApp({ description: "   " });
     await updateFrontMatter(
       app,
       {} as TFile,
       "description",
       "generated",
-      "update_if_empty",
+      ifEmpty,
     );
     expect(fm.description).toBe("generated");
   });

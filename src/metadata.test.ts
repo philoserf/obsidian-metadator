@@ -620,6 +620,42 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
   });
 
+  test("regenerate never overwrites an off-list choice typed during the call, though the cache lags (#393)", async () => {
+    // The plan sees the listed value the cache still holds; only the write
+    // sees the off-list value the user typed during the call.
+    const { app, fm } = makeApp({
+      frontmatter: { kind: "log" },
+      snapshotCache: true,
+    });
+    mockCreate.mockResolvedValueOnce(toolUseResponse({ kind: "note" }));
+    const fileManager = app.fileManager as unknown as {
+      processFrontMatter: (
+        f: unknown,
+        fn: (fm: Record<string, unknown>) => void,
+      ) => Promise<void>;
+    };
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, fn) => {
+      fm.kind = "journal";
+      return original(f, fn);
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        enableDescription: false,
+        enableTitle: false,
+        enableKind: true,
+        kindPolicy: "regenerate",
+        kindValues: ["log", "note"],
+      }),
+    );
+
+    expect(fm.kind).toBe("journal");
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
   test("a blank answer beside a kept field is nothing usable, not unchanged (#390)", async () => {
     const { app, fm } = makeApp({
       frontmatter: { description: "", title: "" },
