@@ -60,7 +60,6 @@ const {
   effortFor,
   isEffort,
   resetClientCache,
-  usesAutoToolChoice,
   validateMetadataInput,
 } = await import("./claude");
 
@@ -485,6 +484,9 @@ describe("tool_choice by model family", () => {
     ["claude-haiku-4-5-20251001", "no-effort"],
     ["claude-sonnet-4-5", "no-effort"],
     ["claude-fable-5-1", "auto"],
+    // Unreleased members of an auto family take its path by prefix.
+    ["claude-fable-5-2", "auto"],
+    ["claude-fable-6", "auto"],
     ["claude-mythos-5-1", "auto"],
     ["claude-opus-5-5", "auto"],
     // Claude Sonnet 5.5 rejects a forced tool_choice with a 400 (#341).
@@ -518,18 +520,6 @@ describe("tool_choice by model family", () => {
       expect(req.max_tokens).toBe(8192);
       expect(req.output_config).toEqual({ effort: "low" });
     }
-  });
-
-  test("recognizes unreleased members of the auto families", () => {
-    expect(usesAutoToolChoice("claude-fable-5-2")).toBe(true);
-    expect(usesAutoToolChoice("claude-fable-6")).toBe(true);
-    expect(usesAutoToolChoice("claude-mythos-5-1")).toBe(true);
-    expect(usesAutoToolChoice("claude-opus-5-5")).toBe(true);
-    expect(usesAutoToolChoice("claude-sonnet-5-5")).toBe(true);
-    expect(usesAutoToolChoice("claude-haiku-5-5")).toBe(false);
-    expect(usesAutoToolChoice("claude-opus-5")).toBe(false);
-    expect(usesAutoToolChoice("claude-sonnet-5")).toBe(false);
-    expect(usesAutoToolChoice("claude-haiku-4-5")).toBe(false);
   });
 });
 

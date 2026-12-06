@@ -119,10 +119,6 @@ export function effortFor(
   return override ?? modelFamily(model).effort;
 }
 
-export function usesAutoToolChoice(model: string): boolean {
-  return modelFamily(model).toolChoice === "auto";
-}
-
 export type ClaudeErrorKind =
   | "auth"
   | "rate_limit"
