@@ -106,6 +106,22 @@ describe("callClaudeForMetadata", () => {
     });
   });
 
+  // #329: the only way to measure what a note costs is to read it off the
+  // response, so the adapter hands the counts to whoever asks.
+  test("reports the response's token usage to onUsage", async () => {
+    mockCreate.mockResolvedValueOnce({
+      ...toolUseResponse({ description: "d", title: "t" }),
+      usage: { input_tokens: 1234, output_tokens: 56 },
+    });
+    const seen: unknown[] = [];
+
+    await callClaudeForMetadata("s", "u", settings, {
+      onUsage: (usage) => seen.push(usage),
+    });
+
+    expect(seen).toEqual([{ inputTokens: 1234, outputTokens: 56 }]);
+  });
+
   test("throws ClaudeApiError(api) when no tool_use block is returned", async () => {
     mockCreate.mockResolvedValueOnce({
       content: [{ type: "text", text: "I refuse to use the tool." }],
@@ -647,7 +663,10 @@ describe("buildToolSchema and validateMetadataInput per enabled-field subset", (
     });
 
     test("takes its list from the settings", () => {
-      const settings = { eyebrowValues: ["Letter"] };
+      const settings = {
+        eyebrowValues: ["Letter"],
+        kindValues: DEFAULT_SETTINGS.kindValues,
+      };
       expect(
         buildToolSchema(eyebrow, settings).input_schema.properties.eyebrow
           ?.enum,
@@ -660,6 +679,27 @@ describe("buildToolSchema and validateMetadataInput per enabled-field subset", (
         ),
       ).toEqual({ description: "d" });
     });
+  });
+
+  // #322: a choice field that must answer has no "" in its enum, so "none"
+  // is not an answer the schema offers.
+  test("a choice field that must answer is an enum of its values alone", () => {
+    const { properties, required } = buildToolSchema(
+      new Set<MetadataField>(["kind"]),
+      DEFAULT_SETTINGS,
+    ).input_schema;
+    expect(properties.kind?.enum).toEqual(DEFAULT_SETTINGS.kindValues);
+    expect(required).toEqual(["kind"]);
+  });
+
+  test("an off-list kind is dropped by validation, not thrown", () => {
+    expect(
+      validateMetadataInput(
+        { kind: "essay" },
+        new Set<MetadataField>(["kind"]),
+        DEFAULT_SETTINGS,
+      ),
+    ).toEqual({});
   });
 
   test("callClaudeForMetadata sends the schema the settings enable", async () => {

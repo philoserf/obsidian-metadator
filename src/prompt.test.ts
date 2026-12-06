@@ -122,3 +122,17 @@ describe("buildPrompt with a choice field (#308)", () => {
     expect(system).not.toContain("Eyebrow");
   });
 });
+
+describe("buildPrompt with a choice field that must answer (#322)", () => {
+  test("names the allowed values and offers no empty answer", () => {
+    const { system } = buildPrompt("c", {
+      ...DEFAULT_SETTINGS,
+      enableKind: true,
+    });
+    expect(system).toContain(`Kind: ${DEFAULT_SETTINGS.kindPrompt}`);
+    expect(system).toContain(
+      "Answer with exactly one of: reference, writing, principle, config, project, log.",
+    );
+    expect(system).not.toContain("log; or an empty string");
+  });
+});

@@ -5,6 +5,7 @@ import {
   FIELD_PROMPT_KEY,
   METADATA_FIELDS,
   type MetadataToolSettings,
+  requiresChoice,
 } from "./settings";
 
 export interface PromptParts {
@@ -39,7 +40,9 @@ export function buildPrompt(
     // "none" as an answer rather than discover it as a constraint.
     const values = choiceValues(settings, field);
     if (values) {
-      section += ` Answer with exactly one of: ${values.join(", ")}; or an empty string when none applies.`;
+      section += requiresChoice(field)
+        ? ` Answer with exactly one of: ${values.join(", ")}.`
+        : ` Answer with exactly one of: ${values.join(", ")}; or an empty string when none applies.`;
     }
     sections.push(section);
   }

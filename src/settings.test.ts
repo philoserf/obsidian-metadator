@@ -17,9 +17,11 @@ const names = (over: Partial<FieldNames> = {}): FieldNames => ({
   descriptionFieldName: "description",
   titleFieldName: "title",
   eyebrowFieldName: "eyebrow",
+  kindFieldName: "kind",
   enableDescription: true,
   enableTitle: true,
   enableEyebrow: true,
+  enableKind: true,
   ...over,
 });
 
@@ -112,8 +114,9 @@ describe("enabledFields (#305)", () => {
         enableDescription: false,
         enableTitle: true,
         enableEyebrow: false,
+        enableKind: true,
       }),
-    ]).toEqual(["title"]);
+    ]).toEqual(["title", "kind"]);
   });
 
   test("with every field off there is nothing to generate", () => {
@@ -121,6 +124,7 @@ describe("enabledFields (#305)", () => {
       enableDescription: false,
       enableTitle: false,
       enableEyebrow: false,
+      enableKind: false,
     };
     expect(enabledFields(off).size).toBe(0);
     expect(anyFieldEnabled(off)).toBe(false);

@@ -3,11 +3,16 @@ import {
   ClaudeApiError,
   callClaudeForMetadata,
   type MetadataFields,
+  type TokenUsage,
 } from "./adapters/claude";
 import { updateFrontMatter } from "./adapters/frontmatter";
 import { contentLimit, getContent } from "./content/getContent";
 import { isEmptyValue } from "./emptyValue";
-import { FrontmatterWriteError, isAbortError } from "./errors";
+import {
+  FrontmatterWriteError,
+  isAbortError,
+  UnansweredChoiceError,
+} from "./errors";
 import { acquire, release } from "./inFlight";
 import { logDebug, logError, newRequestId } from "./logger";
 import { buildPrompt } from "./prompt";
@@ -18,6 +23,7 @@ import {
   METADATA_FIELDS,
   type MetadataConfig,
   type MetadataField,
+  requiresChoice,
   type WritePolicy,
 } from "./settings";
 
@@ -189,7 +195,12 @@ export async function generateMetadataForFile(
       return { kind: "skipped", file, reason: "nothing_written" };
     }
     const updates = planUpdates(metadata, settings, frontMatter);
+    const unanswered = unansweredChoices(metadata, settings, frontMatter);
     if (opts.dryRun) {
+      if (unanswered.length > 0) {
+        const error = new UnansweredChoiceError(unanswered);
+        return { kind: "error", file, reason: error.message, error };
+      }
       const proposed: Proposed = {};
       for (const u of updates) proposed[u.field] = u.value;
       return { kind: "preview", file, proposed };
@@ -213,6 +224,18 @@ export async function generateMetadataForFile(
         file,
         reason: `failed to write frontmatter: ${fields.join(", ")}${partial}`,
         error: new FrontmatterWriteError(fields, outcome.failures[0]?.error),
+      };
+    }
+    if (unanswered.length > 0) {
+      // Not nothing_written: the call was billed for a field the note needed,
+      // and the user should hear that it did not arrive.
+      const error = new UnansweredChoiceError(unanswered);
+      const partial = outcome.changed ? " (other fields were written)" : "";
+      return {
+        kind: "error",
+        file,
+        reason: `${error.message}${partial}`,
+        error,
       };
     }
     return outcome.changed
@@ -267,9 +290,16 @@ async function requestMetadata(
 
   const startedAt = Date.now();
   let metadata: MetadataFields;
+  let usage: TokenUsage | undefined;
   try {
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
       signal,
+      // Only when logging: the counts are for the console, nowhere else.
+      ...(settings.debugLogging && {
+        onUsage: (u: TokenUsage) => {
+          usage = u;
+        },
+      }),
     });
   } catch (error) {
     if (settings.debugLogging) {
@@ -293,6 +323,8 @@ async function requestMetadata(
       model: settings.anthropicModel,
       requestId,
       durationMs: Date.now() - startedAt,
+      inputTokens: usage?.inputTokens,
+      outputTokens: usage?.outputTokens,
     });
   }
 
@@ -341,6 +373,27 @@ function planUpdates(
   return updates.filter(
     (u) =>
       !(u.policy === "preserve" && !isEmptyValue(frontMatter[u.fieldName])),
+  );
+}
+
+// The fields that must name a value, would have been written, and did not get
+// one. A preserved field that is already populated would not be written
+// whatever came back, so its answer does not matter and is not reported.
+function unansweredChoices(
+  metadata: MetadataFields,
+  settings: MetadataConfig,
+  frontMatter: Record<string, unknown>,
+): MetadataField[] {
+  const fields = enabledFields(settings);
+  return METADATA_FIELDS.filter(
+    (field) =>
+      fields.has(field) &&
+      requiresChoice(field) &&
+      metadata[field] === undefined &&
+      willWrite(
+        settings[FIELD_POLICY_KEY[field]],
+        frontMatter[settings[FIELD_NAME_KEY[field]]],
+      ),
   );
 }
 

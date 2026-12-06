@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { App } from "obsidian";
+import { UnansweredChoiceError } from "./errors";
 import { DEFAULT_SETTINGS, type MetadataConfig } from "./settings";
 
 // Mock Anthropic SDK to return controlled responses
@@ -749,5 +750,162 @@ describe("a note's tags are left alone (#310)", () => {
     await generateMetadataForFile(app, makeFile() as never, makeSettings());
 
     expect("tags" in fm).toBe(false);
+  });
+});
+
+// kind must name a value (#322). An answer off its list, or none, still lets
+// the other fields from that billed call be written, and the run reports kind
+// with a typed error — but only when kind would have been written at all.
+describe("a kind the model cannot name (#322)", () => {
+  beforeEach(() => {
+    mockCreate.mockClear();
+  });
+
+  const KIND_ON = { enableKind: true } as const;
+
+  test("an off-list kind writes the rest and reports kind", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "essay" }),
+    );
+    const { app, fm } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(KIND_ON),
+    );
+
+    expect(fm.description).toBe("D");
+    expect(fm.title).toBe("T");
+    expect(fm.kind).toBeUndefined();
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") {
+      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
+      expect((result.error as UnansweredChoiceError).fields).toEqual(["kind"]);
+      expect(result.reason).toContain("other fields were written");
+    }
+  });
+
+  test("a listed kind is written like any field", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "reference" }),
+    );
+    const { app, fm } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(KIND_ON),
+    );
+
+    expect(result.kind).toBe("changed");
+    expect(fm.kind).toBe("reference");
+  });
+
+  test("a preserved, populated kind is not reported when the answer is off-list", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "" }),
+    );
+    const { app, fm } = makeApp({ frontmatter: { kind: "log" } });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(KIND_ON),
+    );
+
+    expect(result.kind).toBe("changed");
+    expect(fm.kind).toBe("log");
+  });
+
+  test("when only kind would write, an off-list answer is an error, not nothing_written", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "essay" }),
+    );
+    const { app, writes } = makeApp({
+      frontmatter: { description: "d", title: "t" },
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ ...KIND_ON, ...PRESERVE_ALL }),
+    );
+
+    expect(writes()).toBe(0);
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") {
+      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
+      expect(result.reason).not.toContain("other fields were written");
+    }
+  });
+
+  test("a dry run reports the unanswered kind instead of a preview", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "essay" }),
+    );
+    const { app, writes } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(KIND_ON),
+      { dryRun: true },
+    );
+
+    expect(writes()).toBe(0);
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") {
+      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
+    }
+  });
+
+  test("an eyebrow answering none is still not an error", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", eyebrow: "" }),
+    );
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableEyebrow: true }),
+    );
+
+    expect(result.kind).toBe("changed");
+  });
+});
+
+// #329: with debug logging on, the completed-request record carries the
+// billed token counts, the only measured cost a run leaves behind.
+describe("token usage in the debug log (#329)", () => {
+  test("claude_request_completed carries input and output tokens", async () => {
+    mockCreate.mockResolvedValueOnce({
+      ...toolUseResponse({ description: "D", title: "T" }),
+      usage: { input_tokens: 900, output_tokens: 40 },
+    });
+    const { app } = makeApp({});
+    const logged: unknown[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => {
+      logged.push(args[1]);
+    };
+    try {
+      await generateMetadataForFile(
+        app,
+        makeFile() as never,
+        makeSettings({ debugLogging: true }),
+      );
+    } finally {
+      console.log = original;
+    }
+
+    expect(logged).toContainEqual(
+      expect.objectContaining({
+        event: "claude_request_completed",
+        inputTokens: 900,
+        outputTokens: 40,
+      }),
+    );
   });
 });

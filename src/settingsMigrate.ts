@@ -192,6 +192,14 @@ const MIGRATIONS: ReadonlyMap<number, (s: Record<string, unknown>) => void> =
         // version, it goes read-only instead.
       },
     ],
+    [
+      8,
+      () => {
+        // 7 → 8: the kind choice field (#322). A bump only, like v7:
+        // normalization fills kind's five keys with the field off, and a v7
+        // build syncing this file goes read-only rather than drop them.
+      },
+    ],
   ]);
 
 function readSchemaVersion(raw: Record<string, unknown>): number {
@@ -287,6 +295,11 @@ export function migrateSettings(loaded: unknown | null): MigrationResult {
       DEFAULT_SETTINGS.eyebrowFieldName,
       { nonEmpty: true },
     ).trim(),
+    kindFieldName: readString(
+      migrated.kindFieldName,
+      DEFAULT_SETTINGS.kindFieldName,
+      { nonEmpty: true },
+    ).trim(),
     enableDescription: readBoolean(
       migrated.enableDescription,
       DEFAULT_SETTINGS.enableDescription,
@@ -299,6 +312,7 @@ export function migrateSettings(loaded: unknown | null): MigrationResult {
       migrated.enableEyebrow,
       DEFAULT_SETTINGS.enableEyebrow,
     ),
+    enableKind: readBoolean(migrated.enableKind, DEFAULT_SETTINGS.enableKind),
     debugLogging: readBoolean(
       migrated.debugLogging,
       DEFAULT_SETTINGS.debugLogging,
@@ -324,6 +338,7 @@ export function migrateSettings(loaded: unknown | null): MigrationResult {
       migrated.eyebrowPolicy,
       DEFAULT_SETTINGS.eyebrowPolicy,
     ),
+    kindPolicy: readPolicy(migrated.kindPolicy, DEFAULT_SETTINGS.kindPolicy),
     descriptionPrompt: readString(
       migrated.descriptionPrompt,
       DEFAULT_SETTINGS.descriptionPrompt,
@@ -345,6 +360,14 @@ export function migrateSettings(loaded: unknown | null): MigrationResult {
     eyebrowValues: readChoiceValues(
       migrated.eyebrowValues,
       DEFAULT_SETTINGS.eyebrowValues,
+    ),
+    kindPrompt: readString(migrated.kindPrompt, DEFAULT_SETTINGS.kindPrompt, {
+      nonEmpty: true,
+      maxLength: PROMPT_MAX_LENGTH,
+    }),
+    kindValues: readChoiceValues(
+      migrated.kindValues,
+      DEFAULT_SETTINGS.kindValues,
     ),
   };
 
