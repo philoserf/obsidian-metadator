@@ -551,8 +551,23 @@ describe("metadator:generate starts, metadator:result reads (#323)", () => {
   test("keeps only the most recent runs", () => {
     const runs = new CliRuns();
     const never = new Promise<never>(() => {});
-    for (let i = 0; i <= MAX_CLI_RUNS; i++) runs.start(`run${i}`, never);
+    const ids: string[] = [];
+    for (let i = 0; i <= MAX_CLI_RUNS; i++) ids.push(runs.start(never));
+    expect(runs.read(ids[0] ?? "")).toBeUndefined();
+    expect(runs.read(ids[MAX_CLI_RUNS] ?? "")).toBe("running");
+  });
+
+  // A client still polling an evicted id must hear "no run", not another
+  // note's result under it (#376).
+  test("never issues an id twice in a session, even once it is evicted", () => {
+    const draws = Array.from({ length: MAX_CLI_RUNS + 1 }, (_, i) => `run${i}`);
+    draws.push("run0", "fresh");
+    const runs = new CliRuns(() => draws.shift() ?? "spent");
+    const never = new Promise<never>(() => {});
+    for (let i = 0; i <= MAX_CLI_RUNS; i++) runs.start(never);
     expect(runs.read("run0")).toBeUndefined();
-    expect(runs.read(`run${MAX_CLI_RUNS}`)).toBe("running");
+
+    expect(runs.start(never)).toBe("fresh");
+    expect(runs.read("run0")).toBeUndefined();
   });
 });

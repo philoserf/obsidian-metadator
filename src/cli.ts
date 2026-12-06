@@ -67,19 +67,22 @@ export const MAX_CLI_RUNS = 50;
 export class CliRuns {
   private readonly runs = new Map<string, CliOutput | "running">();
 
+  // Every id this session has issued, evicted ones too. A string per CLI run,
+  // gone when the plugin unloads.
+  private readonly issued = new Set<string>();
+
   // The id generator is the logger's, whose tolerance for collisions is a
   // log-reading argument (the file path tells two records apart). Here the id
   // is the only key, so a repeat is drawn again rather than tolerated (#376).
   constructor(private readonly draw: () => string = newRequestId) {}
 
-  // An id no run in this map holds.
-  newId(): string {
+  // Records a run and returns its id. The id is minted here, so no caller can
+  // hand in one that is taken, and never reissued, so a client still polling
+  // an evicted run hears "no run" rather than another note's result.
+  start(work: Promise<CliOutput>): string {
     let id = this.draw();
-    while (this.runs.has(id)) id = this.draw();
-    return id;
-  }
-
-  start(id: string, work: Promise<CliOutput>): void {
+    while (this.issued.has(id)) id = this.draw();
+    this.issued.add(id);
     this.runs.set(id, "running");
     while (this.runs.size > MAX_CLI_RUNS) {
       const oldest = this.runs.keys().next().value;
@@ -90,6 +93,7 @@ export class CliRuns {
     void work.then((output) => {
       if (this.runs.has(id)) this.runs.set(id, output);
     });
+    return id;
   }
 
   read(id: string): CliOutput | "running" | undefined {
@@ -122,8 +126,7 @@ export function startGenerate(
     };
     return JSON.stringify(out);
   }
-  const id = runs.newId();
-  runs.start(id, generate(app, settings, params, signal));
+  const id = runs.start(generate(app, settings, params, signal));
   const started: StartOutput = { status: "started", id, file: file.path };
   return JSON.stringify(started);
 }
