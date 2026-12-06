@@ -493,6 +493,32 @@ describe("concurrent edits during the API call (#178)", () => {
     });
   });
 
+  test("unchanged is judged on the note after the call, not the snapshot (#372)", async () => {
+    // The snapshot holds the answer, but the user edited the field during the
+    // call. Regenerate's answer must still be written, not dropped as already
+    // there.
+    const { app, fm } = makeApp({
+      frontmatter: { description: "d", title: "T" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.description = "typed during the call";
+      return toolUseResponse({ description: "d", title: "T" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+    );
+
+    expect(fm.description).toBe("d");
+    expect(result).toMatchObject({ kind: "changed" });
+  });
+
   test("regenerate still writes a value that differs (#372)", async () => {
     const { app, fm, writes } = makeApp({
       frontmatter: { description: "old", title: "Same" },

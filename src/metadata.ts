@@ -230,14 +230,17 @@ export async function generateMetadataForFile(
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "nothing_written" };
     }
-    const { updates, unchanged } = planUpdates(metadata, settings, frontMatter);
-    // Judged on the note as it is now, not the snapshot: a kind set by hand
-    // during the call means there is nothing to report.
-    const unanswered = unansweredChoices(
+    // The note as it is now, not the snapshot. A kind set by hand during the
+    // call means there is nothing to report, and a field edited during the
+    // call no longer holds the answer, so it is not unchanged.
+    const live = cachedFrontMatter(app, file);
+    const { updates, unchanged } = planUpdates(
       metadata,
       settings,
-      cachedFrontMatter(app, file),
+      frontMatter,
+      live,
     );
+    const unanswered = unansweredChoices(metadata, settings, live);
     if (opts.dryRun) {
       const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
@@ -392,6 +395,7 @@ function planUpdates(
   metadata: FieldValues,
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
+  live: Record<string, unknown>,
 ): { updates: FieldUpdate[]; unchanged: MetadataField[] } {
   const updates: FieldUpdate[] = [];
   // Every update is guarded on the same set that built the tool schema, so a
@@ -423,10 +427,11 @@ function planUpdates(
   const writable = updates.filter((u) =>
     willWrite(u.field, settings, frontMatter),
   );
+  // Equality against the live note: what the write would actually replace.
   return {
-    updates: writable.filter((u) => frontMatter[u.fieldName] !== u.value),
+    updates: writable.filter((u) => live[u.fieldName] !== u.value),
     unchanged: writable
-      .filter((u) => frontMatter[u.fieldName] === u.value)
+      .filter((u) => live[u.fieldName] === u.value)
       .map((u) => u.field),
   };
 }
