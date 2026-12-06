@@ -641,6 +641,37 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
   });
 
+  test("a run cancelled between planning and writing is cancelled, not unchanged (#390)", async () => {
+    const { app } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    const controller = new AbortController();
+    let answered = false;
+    mockCreate.mockImplementationOnce(async () => {
+      answered = true;
+      return toolUseResponse({ title: "Model Title" });
+    });
+    // The live read after the call is the last step before the writes.
+    const cache = app.metadataCache as unknown as {
+      getFileCache: (f: unknown) => unknown;
+    };
+    const read = cache.getFileCache.bind(cache);
+    cache.getFileCache = (f) => {
+      if (answered) controller.abort();
+      return read(f);
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableDescription: false, titlePolicy: "preserve" }),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({ kind: "skipped", reason: "cancelled" });
+  });
+
   test("regenerate keeps an off-list kind typed during the call (#390)", async () => {
     // A choice field never replaces a value off its list, under either
     // policy; the note after the call is what that rule reads.

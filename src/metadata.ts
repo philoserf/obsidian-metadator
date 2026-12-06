@@ -126,6 +126,9 @@ export function shouldGenerate(
 // as `hasChanges === false` and the file was reported as skipped (#187).
 interface WriteOutcome {
   changed: boolean;
+  // Writes that ran and changed nothing: a preserve field the note had filled
+  // by the time of the write (update_if_empty), or a value it already held.
+  refused: number;
   failures: { field: string; error: unknown }[];
 }
 
@@ -284,13 +287,21 @@ export async function generateMetadataForFile(
       };
     }
     if (outcome.changed) return { kind: "changed", file };
+    // Stopped before any write landed: a cancellation, not a verdict on the
+    // note or the answer.
+    if (opts.signal?.aborted) {
+      return { kind: "skipped", file, reason: "cancelled" };
+    }
     // Nothing changed. A field the model left blank is "nothing usable",
     // whatever else happened. Otherwise every field it was asked for is one the
     // note holds: passed over in the plan, or refused at write time by
     // update_if_empty because the user's value reached the file before the
-    // metadata cache (#390).
+    // metadata cache (#390). Counted, not inferred: every planned write must
+    // have run and been refused.
     const reason =
-      missing.length === 0 && (unchanged.length > 0 || updates.length > 0)
+      missing.length === 0 &&
+      (unchanged.length > 0 || updates.length > 0) &&
+      outcome.refused === updates.length
         ? "unchanged"
         : "nothing_written";
     return { kind: "skipped", file, reason };
@@ -520,14 +531,13 @@ async function writeUpdates(
     }
   }
 
+  let refused = 0;
   for (const u of updates) {
-    if (signal?.aborted) {
-      return { changed: hasChanges, failures };
-    }
-    if (await writeField(u)) {
-      hasChanges = true;
-    }
+    if (signal?.aborted) break;
+    const failed = failures.length;
+    if (await writeField(u)) hasChanges = true;
+    else if (failures.length === failed) refused++;
   }
 
-  return { changed: hasChanges, failures };
+  return { changed: hasChanges, refused, failures };
 }
