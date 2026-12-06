@@ -387,6 +387,36 @@ describe("runCommand integration", () => {
   });
 });
 
+describe("a cancel while the request is in flight (#401)", () => {
+  beforeEach(() => {
+    mockCreate.mockClear();
+  });
+
+  test("is reported as possibly billed, not as a plain cancel", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      const error = new Error("aborted");
+      error.name = "AbortError";
+      throw error;
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
+  });
+});
+
 describe("concurrent edits during the API call (#178)", () => {
   beforeEach(() => {
     mockCreate.mockClear();

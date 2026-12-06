@@ -54,11 +54,13 @@ export function stripSurroundingQuotes(str: string): string {
 }
 
 // Why a file was passed over. A closed union, not prose: these mean
-// materially different things to a user, and four are load-bearing —
+// materially different things to a user, and five are load-bearing —
 // "nothing_written", "unchanged" and "cancelled_after_call" are the skips that
 // follow a *billed* API call (an answer a field came back blank in; one with
 // nothing that needed writing, #372; and a run stopped before its writes,
-// #390), and "locked" is the only one that means "try again in a minute". Recovering that
+// #390), "cancelled_during_call" one that may have been billed (a cancel after
+// the request went out, before its answer, #401), and "locked" is the only one
+// that means "try again in a minute". "cancelled" is a cancel before sending. Recovering that
 // from a sentence meant an exported string constant compared with === , which
 // is a missing case in the union wearing a disguise, and it only ever scaled
 // to the one case someone needed (#234).
@@ -69,6 +71,7 @@ export type SkipReason =
   | "no_api_key"
   | "already_populated"
   | "cancelled"
+  | "cancelled_during_call"
   | "cancelled_after_call"
   | "locked"
   | "nothing_written"
@@ -226,12 +229,18 @@ export async function generateMetadataForFile(
     return { kind: "skipped", file, reason: "locked" };
   }
 
+  // Whether the request went out: a cancel before it is free, a cancel after
+  // it may already be billed (#401).
+  let sent = false;
   try {
     const { requestId, metadata } = await requestMetadata(
       app,
       file,
       settings,
       opts.signal,
+      () => {
+        sent = true;
+      },
     );
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
@@ -308,7 +317,8 @@ export async function generateMetadataForFile(
     return { kind: "skipped", file, reason };
   } catch (error) {
     if (opts.signal?.aborted || isAbortError(error)) {
-      return { kind: "skipped", file, reason: "cancelled" };
+      const reason = sent ? "cancelled_during_call" : "cancelled";
+      return { kind: "skipped", file, reason };
     }
     return {
       kind: "error",
@@ -325,7 +335,8 @@ async function requestMetadata(
   app: App,
   file: TFile,
   settings: MetadataConfig,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  onSend: () => void,
 ): Promise<{ requestId: string; metadata: FieldValues }> {
   const requestId = newRequestId();
   // Decided once: the records and the token counts they report go together.
@@ -357,6 +368,8 @@ async function requestMetadata(
   const startedAt = Date.now();
   let metadata: FieldValues;
   let usage: TokenUsage | undefined;
+  // An already-aborted signal makes the SDK refuse without sending.
+  if (!signal?.aborted) onSend();
   try {
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
       signal,
