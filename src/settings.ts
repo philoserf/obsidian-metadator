@@ -179,7 +179,7 @@ export function anyFieldEnabled(settings: FieldToggles): boolean {
   return enabledFields(settings).size > 0;
 }
 
-// What every entry point says when both are off. One string, so the
+// What every entry point says when every field is off. One string, so the
 // Notice and the CLI error name the same settings.
 export const NO_FIELDS_ENABLED_MESSAGE =
   "Nothing to generate: every field is switched off in Settings → Metadator.";

@@ -75,18 +75,21 @@ export type SkipReason =
   | "locked"
   | "nothing_written";
 
-// A `preserve` field is the only one that can make a request pointless: every
-// other policy writes whatever comes back. So the question is whether any
-// enabled field would write, and a note where every enabled field is preserved
-// and populated is the one case worth not billing a call for. A disabled field
-// never writes, so it never makes a request worth sending — with both off this
-// is false for every note, and no entry point reaches the API (#305).
+// Whether a field would be written, given the note's frontmatter. An empty
+// field is written. A populated one is kept under `preserve` and replaced
+// under `regenerate` — unless it is a choice field holding a value off its
+// list, which is kept under either policy (#334). Such a value was set by
+// something the list leaves out on purpose, like kind's journal, index and
+// archive, which templates and archiving set (#322); the model can only answer
+// from the list, so regenerate would otherwise turn every journal into a log.
 //
-// A choice field never replaces a value off its list, whatever its policy:
-// such a value was set by something the list leaves out on purpose, like
-// kind's journal, index and archive, which templates and archiving set
-// (#322). The model can only answer from the list, so regenerate would
-// otherwise turn every journal into a log.
+// The one answer, asked by shouldGenerate before the call, by planUpdates
+// after it, and by the unanswered-choice check. If they disagreed, a call
+// would be billed and nothing written from it, or a field reported unanswered
+// that would never have been written. Each caller asks only about enabled
+// fields, so a disabled one is never written. A note where no enabled field
+// would be written is not worth a call, and with every field off no note is,
+// so no entry point reaches the API (#305).
 function willWrite(
   field: MetadataField,
   settings: MetadataConfig,
@@ -396,8 +399,9 @@ function planUpdates(
     });
   }
 
-  // A populated field under `preserve` is left alone — and left alone means
-  // not opening the file at all. processFrontMatter serializes and writes back
+  // willWrite decides: a populated `preserve` field, or a choice field holding
+  // a value off its list, is left alone — and left alone means not opening
+  // the file at all. processFrontMatter serializes and writes back
   // on every call regardless of whether the callback mutated anything, so
   // calling it here cost an mtime bump, a vault modify event and disk I/O per
   // skipped field, per file (#185).
