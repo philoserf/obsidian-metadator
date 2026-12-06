@@ -544,7 +544,7 @@ describe("concurrent edits during the API call (#178)", () => {
 
   test("a preserve field filled during the call is kept, and the run says the note holds it (#390)", async () => {
     // Empty in the snapshot, so the call asked for it; typed by the user
-    // while the call ran. update_if_empty would refuse the write anyway; the
+    // while the call ran. The write-time check would refuse the write anyway; the
     // plan must not count it as a write the model failed to supply.
     const { app, fm, writes } = makeApp({
       frontmatter: { title: "" },
@@ -617,6 +617,42 @@ describe("concurrent edits during the API call (#178)", () => {
     );
 
     expect(fm.title).toBe("typed, not yet in the cache");
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("regenerate never overwrites an off-list choice typed during the call, though the cache lags (#393)", async () => {
+    // The plan sees the listed value the cache still holds; only the write
+    // sees the off-list value the user typed during the call.
+    const { app, fm } = makeApp({
+      frontmatter: { kind: "log" },
+      snapshotCache: true,
+    });
+    mockCreate.mockResolvedValueOnce(toolUseResponse({ kind: "note" }));
+    const fileManager = app.fileManager as unknown as {
+      processFrontMatter: (
+        f: unknown,
+        fn: (fm: Record<string, unknown>) => void,
+      ) => Promise<void>;
+    };
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, fn) => {
+      fm.kind = "journal";
+      return original(f, fn);
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        enableDescription: false,
+        enableTitle: false,
+        enableKind: true,
+        kindPolicy: "regenerate",
+        kindValues: ["log", "note"],
+      }),
+    );
+
+    expect(fm.kind).toBe("journal");
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
   });
 
@@ -860,7 +896,7 @@ describe("concurrent edits during the API call (#178)", () => {
 
   test("preserve keeps a field whose value is 0 or false", async () => {
     // Falsy but present. isEmptyValue used to report both as empty, so
-    // shouldGenerate sent the note to the API and the update_if_empty re-check
+    // shouldGenerate sent the note to the API and the write-time re-check
     // then overwrote the very values it exists to protect (#201).
     const { app, fm } = makeApp({
       frontmatter: { description: 0, title: false },

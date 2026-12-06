@@ -26,7 +26,6 @@ import {
   type MetadataConfig,
   type MetadataField,
   requiresChoice,
-  type WritePolicy,
 } from "./settings";
 
 // "Starts with a quote and ends with a quote" is not the same as "is quoted".
@@ -89,7 +88,8 @@ export type SkipReason =
 // from the list, so regenerate would otherwise turn every journal into a log.
 //
 // The one answer, asked by shouldGenerate before the call, by planUpdates
-// after it, and by the unanswered-choice check. If they disagreed, a call
+// after it, by the unanswered-choice check, and by writeField inside
+// processFrontMatter, against the note as it is at write time (#393). If they disagreed, a call
 // would be billed and nothing written from it, or a field reported unanswered
 // that would never have been written. planUpdates also passes over a value the
 // note already holds, which only the answer can show, and asks again on the
@@ -148,7 +148,9 @@ export type FileResult = { kind: "changed"; file: TFile } | NotWritten;
 // during the call. `unchanged` names the kept fields (#372, #390), `missing`
 // the blank answers that make a real run `nothing_written` (#390), and
 // `unanswered` the fields that must answer and did not (#322), so a preview
-// reports what a real run would report beside what it would write.
+// reports what a real run would report beside what it would write. It reads
+// the metadata cache; a value typed too recently to reach it is seen only by
+// a real run's write-time check (#393).
 export type PreviewResult =
   | {
       kind: "preview";
@@ -266,6 +268,7 @@ export async function generateMetadataForFile(
     const outcome = await writeUpdates(
       app,
       file,
+      settings,
       updates,
       requestId,
       opts.signal,
@@ -401,13 +404,12 @@ async function requestMetadata(
   return { requestId, metadata };
 }
 
-// Each field carries its own policy, so the write method is decided per field
-// rather than from one global flag (#252).
+// The write re-asks willWrite of the field, under its own policy (#252), at
+// write time (#393).
 interface FieldUpdate {
   field: MetadataField;
   fieldName: string;
   value: string;
-  policy: WritePolicy;
 }
 
 // Each field the run was asked to write, sorted into exactly one of: what to
@@ -463,7 +465,6 @@ function planUpdates(
         field,
         fieldName,
         value,
-        policy: settings[FIELDS[field].policyKey],
       });
     }
   }
@@ -503,6 +504,7 @@ function writableValue(field: MetadataField, raw: string | undefined): string {
 async function writeUpdates(
   app: App,
   file: TFile,
+  settings: MetadataConfig,
   updates: FieldUpdate[],
   requestId: string,
   signal?: AbortSignal,
@@ -510,19 +512,17 @@ async function writeUpdates(
   const failures: WriteOutcome["failures"] = [];
   let hasChanges = false;
 
-  // `preserve` re-checks emptiness against the live frontmatter inside
-  // processFrontMatter rather than the `frontMatter` snapshot, which was taken
-  // before a request that can run for REQUEST_TIMEOUT_MS — otherwise a value
-  // the user typed during the call gets overwritten (#178). `regenerate` is
-  // asked for explicitly.
+  // willWrite asks again of the frontmatter as it is at write time, because
+  // the plan came from the metadata cache, which lags the editor: a preserve
+  // field or an off-list choice value typed during the call is kept, under
+  // either policy (#178, #393). A refused write still goes through
+  // processFrontMatter, which saves the file on every call (#185); planUpdates
+  // has already passed over every field the cache shows it would refuse, so
+  // this costs a save only in the cache-lag window.
   async function writeField(u: FieldUpdate): Promise<boolean> {
     try {
-      return await updateFrontMatter(
-        app,
-        file,
-        u.fieldName,
-        u.value,
-        u.policy === "preserve" ? "update_if_empty" : "update",
+      return await updateFrontMatter(app, file, u.fieldName, u.value, (live) =>
+        willWrite(u.field, settings, live),
       );
     } catch (error) {
       logError({

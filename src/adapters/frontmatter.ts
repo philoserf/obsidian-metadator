@@ -1,23 +1,21 @@
 import type { App, TFile } from "obsidian";
-import { isEmptyValue } from "../emptyValue";
 
+// Writes `value` to `key` only if `accepts` agrees, asked of the live
+// frontmatter inside processFrontMatter, not of the caller's pre-call
+// snapshot. A request can run for a minute, during which the user may type
+// into the very field about to be written; and the metadata cache, which the
+// caller planned from, lags the editor. Asking at write time is what keeps
+// that edit (#178, #393). Returns whether the note's value changed.
 export async function updateFrontMatter(
   app: App,
   file: TFile,
   key: string,
   value: string,
-  method: "update" | "update_if_empty",
+  accepts: (live: Record<string, unknown>) => boolean,
 ): Promise<boolean> {
   let changed = false;
   await app.fileManager.processFrontMatter(file, (frontmatter) => {
-    // `frontmatter` here is the live value at write time, not the caller's
-    // pre-call snapshot. Under the `preserve` policy the generation request
-    // can take up to a minute, during which the user may type into the very
-    // field we are about to fill — re-checking here is what keeps that edit
-    // from being overwritten.
-    if (method === "update_if_empty" && !isEmptyValue(frontmatter[key])) {
-      return;
-    }
+    if (!accepts(frontmatter)) return;
     changed = frontmatter[key] !== value;
     frontmatter[key] = value;
   });
