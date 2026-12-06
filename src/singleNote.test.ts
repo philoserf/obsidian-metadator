@@ -92,6 +92,7 @@ describe("one write failure is reported once, and named (#239)", () => {
     expect(message).not.toContain("Unexpected error");
     expect(message).toContain("frontmatter");
     expect(message).toContain("vault is read-only");
+    expect(message).toContain("billed");
   });
 });
 
@@ -159,7 +160,7 @@ describe("no skip is silent (#237)", () => {
     const original = fileManager.processFrontMatter.bind(fileManager);
     fileManager.processFrontMatter = async (f, cb) => {
       controller.abort();
-      if (failFirst) throw new Error("vault is read-only");
+      if (failFirst) throw new Error("vault is read-only.");
       await original(f, cb);
     };
     return controller.signal;
@@ -215,6 +216,9 @@ describe("no skip is silent (#237)", () => {
 
     expect(shown()).toHaveLength(1);
     expect(shown()[0]).toContain("Could not write description");
+    expect(shown()[0]).toContain("read-only.");
+    expect(shown()[0]).not.toContain("..");
+    expect(shown()[0]).toContain("billed");
     expect(shown()[0]).toContain("ancelled before title");
   });
 

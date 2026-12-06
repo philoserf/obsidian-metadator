@@ -269,14 +269,15 @@ export async function generateMetadataForFile(
       requestId,
       opts.signal,
     );
-    // Stopped before any write landed: some field was never reached, so the
-    // outcome says nothing about the answer or the note, only that the call
-    // was paid for. It outranks an unanswered field, which the user hears
-    // about on a run that gets to write.
+    // Stopped before any write landed, with nothing else to report: the note
+    // is as it was, and only the billed call is news. An unanswered field is
+    // never in `updates`, so a cancel cannot be why it went unwritten; it is
+    // reported beside the cancel, below (#395).
     if (
       !outcome.changed &&
       outcome.unreached.length > 0 &&
-      outcome.failures.length === 0
+      outcome.failures.length === 0 &&
+      unanswered.length === 0
     ) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }

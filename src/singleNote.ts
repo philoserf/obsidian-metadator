@@ -21,6 +21,8 @@ export interface InteractiveGenerateOptions {
 }
 
 const were = (fields: string[]) => (fields.length > 1 ? "were" : "was");
+// Ends a message with one stop, whether or not it brought its own.
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 // One sentence per reason the run fell short, so a cancel, a failed write and
 // an unanswered field reported together are all heard (#395).
@@ -28,7 +30,7 @@ function shortfallNotice(e: IncompleteRunError): string {
   const sentences: string[] = [];
   if (e.failed.length > 0) {
     sentences.push(
-      `Could not write ${e.failed.join(", ")} to this note's frontmatter: ${errorMessage(e.failure)}.`,
+      `Could not write ${e.failed.join(", ")} to this note's frontmatter: ${sentence(errorMessage(e.failure))}`,
     );
   }
   if (e.unreached.length > 0) {
@@ -43,7 +45,8 @@ function shortfallNotice(e: IncompleteRunError): string {
     );
   }
   if (e.written) sentences.push("Other fields were written.");
-  if (e.unreached.length > 0) sentences.push("The request was still billed.");
+  // Every shortfall follows a billed call.
+  sentences.push("The request was still billed.");
   return sentences.join(" ");
 }
 

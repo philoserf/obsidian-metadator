@@ -836,7 +836,7 @@ describe("concurrent edits during the API call (#178)", () => {
     });
   });
 
-  test("a cancellation outranks an unanswered kind it kept from being written (#390)", async () => {
+  test("a cancel before any write still reports an unanswered kind beside it (#390, #395)", async () => {
     const { app } = makeApp({
       frontmatter: { title: "", kind: "" },
       snapshotCache: true,
@@ -860,8 +860,8 @@ describe("concurrent edits during the API call (#178)", () => {
     );
 
     expect(result).toMatchObject({
-      kind: "skipped",
-      reason: "cancelled_after_call",
+      kind: "error",
+      error: { unreached: ["title"], unanswered: ["kind"], written: false },
     });
   });
 
