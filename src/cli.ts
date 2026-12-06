@@ -27,8 +27,9 @@ import {
 // parse the outcome instead of scraping a sentence. `reason` on a skip is the
 // closed SkipReason union and safe to match; on an error it is prose, for
 // display only. A `preview` (from `dry-run`) carries only the fields the run
-// would write, with the values it would write, `unchanged` for fields whose
-// answer the note already holds (#372), and `unanswered` when a field
+// would write, with the values it would write, `unchanged` for fields the
+// note already holds, the answer itself or a preserve value typed during the
+// call (#372, #390), and `unanswered` when a field
 // that must answer did not (#322); nothing was written. An error from a run
 // that reached the note also carries what the note now holds, because some
 // fields may have been written before or beside the failure.

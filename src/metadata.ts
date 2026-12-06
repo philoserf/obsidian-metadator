@@ -61,8 +61,8 @@ export function stripSurroundingQuotes(str: string): string {
 // Why a file was passed over. A closed union, not prose: these mean
 // materially different things to a user, and three are load-bearing —
 // "nothing_written" and "unchanged" are the skips that follow a *billed* API
-// call (an answer with nothing usable in it, and one the note already holds,
-// #372), and "locked" is the only one that means "try again in a minute". Recovering that
+// call (an answer with nothing usable in it, and one whose fields the note
+// already holds, #372, #390), and "locked" is the only one that means "try again in a minute". Recovering that
 // from a sentence meant an exported string constant compared with === , which
 // is a missing case in the union wearing a disguise, and it only ever scaled
 // to the one case someone needed (#234).
@@ -89,8 +89,9 @@ export type SkipReason =
 // after it, and by the unanswered-choice check. If they disagreed, a call
 // would be billed and nothing written from it, or a field reported unanswered
 // that would never have been written. planUpdates also passes over a value the
-// note already holds, which only the answer can show; that is reported as
-// "unchanged", not as a disagreement (#372). Each caller asks only about enabled
+// note already holds, which only the answer can show, and asks again on the
+// note after the call, which keeps a preserve field the user filled during it;
+// both are reported as "unchanged", not as a disagreement (#372, #390). Each caller asks only about enabled
 // fields, so a disabled one is never written. A note where no enabled field
 // would be written is not worth a call, and with every field off no note is,
 // so no entry point reaches the API (#305).
@@ -137,8 +138,8 @@ export type FileResult = { kind: "changed"; file: TFile } | NotWritten;
 // so the command — which never previews — cannot be handed a preview.
 // `proposed` holds the values a run would write; a field left out would not be
 // written: disabled, preserved and already populated, blank in the model's
-// answer, or already holding that value — those last are named in
-// `unchanged` (#372). `unanswered` names the fields that must answer and did not (#322), so a
+// answer, or already holding that value or (under preserve) a value typed
+// during the call — those last are named in `unchanged` (#372, #390). `unanswered` names the fields that must answer and did not (#322), so a
 // preview reports what a real run would report beside what it would write.
 export type PreviewResult =
   | {
@@ -231,7 +232,8 @@ export async function generateMetadataForFile(
     }
     // The note as it is now, not the snapshot. A kind set by hand during the
     // call means there is nothing to report, and a field edited during the
-    // call no longer holds the answer, so it is not unchanged.
+    // call no longer holds the answer, so it is not unchanged; a preserve field
+    // filled during the call is kept, so it is (#390).
     const live = cachedFrontMatter(app, file);
     const { updates, unchanged } = planUpdates(
       metadata,
@@ -426,12 +428,16 @@ function planUpdates(
   const writable = updates.filter((u) =>
     willWrite(u.field, settings, frontMatter),
   );
-  // Equality against the live note: what the write would actually replace.
+  // The live note, after the call, decides what is still worth writing: not a
+  // value it already holds (#372), and not a field the user filled while the
+  // call ran, which willWrite on the note now keeps (#390). Both are fields the
+  // note already holds, so both are `unchanged`, never a write the model
+  // failed to supply.
+  const needed = (u: FieldUpdate) =>
+    willWrite(u.field, settings, live) && live[u.fieldName] !== u.value;
   return {
-    updates: writable.filter((u) => live[u.fieldName] !== u.value),
-    unchanged: writable
-      .filter((u) => live[u.fieldName] === u.value)
-      .map((u) => u.field),
+    updates: writable.filter(needed),
+    unchanged: writable.filter((u) => !needed(u)).map((u) => u.field),
   };
 }
 

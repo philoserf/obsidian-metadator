@@ -519,6 +519,54 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(result).toMatchObject({ kind: "changed" });
   });
 
+  test("a preserve field filled during the call is kept, and the run says the note holds it (#390)", async () => {
+    // Empty in the snapshot, so the call asked for it; typed by the user
+    // while the call ran. update_if_empty would refuse the write anyway; the
+    // plan must not count it as a write the model failed to supply.
+    const { app, fm, writes } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.title = "typed during the call";
+      return toolUseResponse({ title: "Model Title" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableDescription: false, titlePolicy: "preserve" }),
+    );
+
+    expect(fm.title).toBe("typed during the call");
+    expect(writes()).toBe(0);
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("a dry run does not propose a preserve field filled during the call (#390)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.title = "typed during the call";
+      return toolUseResponse({ title: "Model Title" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableDescription: false, titlePolicy: "preserve" }),
+      { dryRun: true },
+    );
+
+    expect(result).toMatchObject({
+      kind: "preview",
+      proposed: {},
+      unchanged: ["title"],
+    });
+  });
+
   test("regenerate still writes a value that differs (#372)", async () => {
     const { app, fm, writes } = makeApp({
       frontmatter: { description: "old", title: "Same" },
