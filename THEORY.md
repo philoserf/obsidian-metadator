@@ -129,35 +129,42 @@ frontmatter write produced four notices, and the last called it an "Unexpected e
 wording reserved for an unknown _API_ failure — sending the user to check an API key that
 was fine.
 
-The corollary is `SkipReason`, a closed union of seven outcomes. Three members are
-load-bearing: `nothing_written` and `unchanged` are the only skips that follow a
-**billed** call — the second when nothing needed writing because an answer was already in
-the note (#372) — and `locked` the only one meaning "try again in a minute". Before it was
+The corollary is `SkipReason`, a closed union of eight outcomes. Four members are
+load-bearing: `nothing_written`, `unchanged` and `cancelled_after_call` are the only skips
+that follow a **billed** call, and `locked` the only one meaning "try again in a minute".
+Which billed skip a run gets follows from what happened to each field (#390): every field
+kept or answered none is `unchanged`, one blank answer is `nothing_written`, and a cancel
+after the call and before any write is `cancelled_after_call`. Before it was
 a union, those were sentences, and the code recovered the distinction by comparing against
 an exported string constant — a missing case in a union wearing a disguise, and one that
 only ever scaled to the single case someone needed.
 
 **Prose may be displayed, never matched.** The `error` arm still carries a free-form
 `reason` for display, but a renderer that needs to know _which kind_ of failure occurred
-gets a typed carrier, `FrontmatterWriteError` or `UnansweredChoiceError`, checked with
-`instanceof` beside `ClaudeApiError`. Not `startsWith`, and not "not a `ClaudeApiError`,
+gets a typed carrier, `IncompleteRunError`, checked with `instanceof` beside
+`ClaudeApiError`. Not `startsWith`, and not "not a `ClaudeApiError`,
 therefore a write failure": a `cachedRead` that throws inside `getContent` lands in the
-same catch. Both carriers mark an error that can follow a partial write, which is why the
-CLI reads the note's fields back on an `error` too.
+same catch. The carrier holds every reason a run fell short — failed writes, fields a
+cancel left unreached, unanswered choice fields — because they arrive together, and one
+class per reason made the result pick one and hide the rest (#395). It marks an error that
+can follow a partial write, which is why the CLI reads the note's fields back on an `error`
+too.
 
 ## Invariants worth knowing before you edit
 
-**One definition of emptiness.** `isEmptyValue` is shared by the write-policy decision and
-the write-time re-check because the two must agree — a field judged empty when deciding to
+**One definition of emptiness.** `isEmptyValue`, through `willWrite`, answers both when
+deciding to write and at write time, because the two must agree — a field judged empty when deciding to
 write and non-empty when writing is a bug that only appears under load. It is deliberately
 _not_ a falsiness check: `0` and `false` are present, meaningful frontmatter values, and
 folding them in with `""` meant a note with `title: 0` was sent to the API under a
 preserve policy and then overwritten by the very re-check that exists to prevent it.
 
 **One answer to "would this field be written?"** `willWrite` is asked by `shouldGenerate`
-before the call, by `planUpdates` after it, and by the unanswered check. If any two of
-them answered differently, the plugin would bill a call it then writes nothing from, or
-report a missing `kind` that would never have been written.
+before the call, by `planUpdates` after it, which also decides the unanswered fields
+(#394), and by each write inside `processFrontMatter`, because the metadata cache the plan
+read lags the editor (#393). If any two of them answered differently, the plugin would
+bill a call it then writes nothing from, report a missing `kind` that would never have
+been written, or overwrite a value the user typed during the call.
 
 **One declaration per field.** Everything the plugin knows about a field — its label, its
 settings keys, what the tool schema tells the model, its settings-tab text, whether it is a

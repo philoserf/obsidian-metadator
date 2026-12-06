@@ -1,5 +1,31 @@
 # Changelog
 
+## 5.5.0
+
+A run now reports what happened to each field. A value you type while a run is in progress is kept. A cancelled run says it was billed and names what it never wrote. A run that falls short names every reason at once.
+
+### Changed
+
+- **The skip reason follows from each field's outcome.** Every field the run was asked to write ends written, kept, blank, answered none, or not reached. `unchanged` now means every field was kept or answered none: the note already held the answer, or you filled a `preserve` field during the call. One blank answer makes the run `nothing_written`. (#390, #396)
+- **A cancel after the call is its own skip reason, `cancelled_after_call`.** Its notice says the request was still billed. (#390, #396)
+- **A dry run lists blank answers** under `missing`, so it predicts a `nothing_written` result. (#390, #396)
+- **A run that falls short names every reason in one notice.** The reasons are a failed write, fields a cancel never reached, and an unanswered `kind`. The notice gives one sentence per reason and says the request was billed. In the CLI's error `reason`, the reasons are joined with `; ` and fields are named by your note's keys. A cancel before any write, with `kind` unanswered, is now an `error` naming both. (#395, #400)
+
+### Fixed
+
+- **A `preserve` field filled during the call is kept.** The run now reports it as unchanged instead of "nothing usable". (#390, #396)
+- **A run cancelled after its first write no longer reports success.** It names the fields it never reached. (#395, #400)
+- **`regenerate` keeps an off-list choice value typed during the call**, even before Obsidian's metadata cache has caught up. Each write now re-checks the note at the moment it writes. (#393, #398)
+- **A `kind` the run was never going to write is no longer reported unanswered**, for example a `preserve` kind you cleared during the call. (#394, #399)
+
+### Internal
+
+- `IncompleteRunError` replaces `FrontmatterWriteError` and `UnansweredChoiceError`. `updateFrontMatter` takes an `accepts(live)` predicate instead of `update`/`update_if_empty`, and `planUpdates` decides the unanswered fields. (#393–#395, #398–#400)
+- `usesAutoToolChoice` is deleted. Unreleased and dated model ids are tested on the request each family sends. (#391, #397)
+- `@anthropic-ai/sdk` 1.14.0 → 1.17.0.
+- `main.js` grows from 436,084 to 451,810 bytes.
+- `WALKTHROUGH.md`, `THEORY.md`, `CLAUDE.md` and `README.md` are brought current.
+
 ## 5.4.0
 
 A run whose answer the note already holds now says so instead of rewriting the note. Two CLI runs can no longer share an id. Each metadata field is declared once, in one descriptor.
