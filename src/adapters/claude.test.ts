@@ -344,7 +344,7 @@ describe("callClaudeForMetadata", () => {
     expect(body.tools[0]?.input_schema.required).toEqual(["description"]);
   });
 
-  test("sets an explicit request timeout", async () => {
+  test("sets a request timeout derived from measured durations (#345)", async () => {
     mockCreate.mockResolvedValueOnce(
       toolUseResponse({ description: "d", title: "t" }),
     );
@@ -353,7 +353,7 @@ describe("callClaudeForMetadata", () => {
 
     expect(mockCreate).toHaveBeenCalledWith(
       expect.any(Object),
-      expect.objectContaining({ timeout: 60_000 }),
+      expect.objectContaining({ timeout: 20_000 }),
     );
   });
 
