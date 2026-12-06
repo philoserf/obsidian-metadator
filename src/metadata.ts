@@ -405,7 +405,14 @@ function planUpdates(
   // on every call regardless of whether the callback mutated anything, so
   // calling it here cost an mtime bump, a vault modify event and disk I/O per
   // skipped field, per file (#185).
-  return updates.filter((u) => willWrite(u.field, settings, frontMatter));
+  //
+  // A value the note already holds is left alone the same way: under
+  // `regenerate`, writing it changes nothing but the file's mtime (#372).
+  return updates.filter(
+    (u) =>
+      willWrite(u.field, settings, frontMatter) &&
+      frontMatter[u.fieldName] !== u.value,
+  );
 }
 
 // The fields that must name a value, would have been written, and did not get
