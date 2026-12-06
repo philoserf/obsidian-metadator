@@ -413,6 +413,43 @@ describe("tool_choice by model family", () => {
     expect(req.max_tokens).toBeGreaterThan(2048);
   });
 
+  // The whole request each family sends, exactly, so a model moved between
+  // families or a family's budget or effort changed fails here (#340).
+  const AUTO_SYSTEM =
+    "system prompt\n\nRespond only by calling the submit_metadata tool. Do not write a text reply.";
+  test.each([
+    ["claude-sonnet-5", "forced"],
+    ["claude-opus-5", "forced"],
+    ["claude-haiku-4-5", "forced"],
+    ["claude-fable-5-1", "auto"],
+    ["claude-mythos-5-1", "auto"],
+    ["claude-opus-5-5", "auto"],
+  ] as const)("%s sends the %s family's request", async (model, family) => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "d", title: "t" }),
+    );
+    await callClaudeForMetadata("system prompt", "u", {
+      ...settings,
+      anthropicModel: model,
+    });
+
+    const req = lastRequest();
+    if (family === "forced") {
+      expect(req.tool_choice).toEqual({
+        type: "tool",
+        name: "submit_metadata",
+      });
+      expect(req.system).toBe("system prompt");
+      expect(req.max_tokens).toBe(2048);
+      expect("output_config" in req).toBe(false);
+    } else {
+      expect(req.tool_choice).toEqual({ type: "auto" });
+      expect(req.system).toBe(AUTO_SYSTEM);
+      expect(req.max_tokens).toBe(8192);
+      expect(req.output_config).toEqual({ effort: "low" });
+    }
+  });
+
   test("recognizes unreleased members of the auto families", () => {
     expect(usesAutoToolChoice("claude-fable-5-2")).toBe(true);
     expect(usesAutoToolChoice("claude-fable-6")).toBe(true);
