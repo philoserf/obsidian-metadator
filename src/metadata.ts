@@ -86,9 +86,10 @@ export type SkipReason =
 // The one answer, asked by shouldGenerate before the call, by planUpdates
 // after it, and by the unanswered-choice check. If they disagreed, a call
 // would be billed and nothing written from it, or a field reported unanswered
-// that would never have been written. A note where no enabled field would be
-// written is not worth a call; a disabled field never writes, so with every
-// field off no note is, and no entry point reaches the API (#305).
+// that would never have been written. Each caller asks only about enabled
+// fields, so a disabled one is never written. A note where no enabled field
+// would be written is not worth a call, and with every field off no note is,
+// so no entry point reaches the API (#305).
 function willWrite(
   field: MetadataField,
   settings: MetadataConfig,
