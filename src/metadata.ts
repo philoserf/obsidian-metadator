@@ -246,13 +246,12 @@ export async function generateMetadataForFile(
     // call no longer holds the answer, so it is not unchanged; a preserve field
     // filled during the call is kept, so it is (#390).
     const live = cachedFrontMatter(app, file);
-    const { updates, unchanged, missing } = planUpdates(
+    const { updates, unchanged, missing, unanswered } = planUpdates(
       metadata,
       settings,
       frontMatter,
       live,
     );
-    const unanswered = unansweredChoices(metadata, settings, live);
     if (opts.dryRun) {
       const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
@@ -426,11 +425,15 @@ interface FieldUpdate {
 // holds (#372), and not a field the user filled while the call ran, which
 // willWrite on it now keeps — under either policy for an off-list choice value
 // (#390). Both are `unchanged`, the note's values kept, whether or not the
-// model answered the field.
+// model answered the field. A field in play with no answer is `missing`, or
+// `unanswered` when it must name a value (#322); deciding that here, past the
+// same two gates, means a field the run was never going to write cannot be
+// reported unanswered (#394).
 interface Plan {
   updates: FieldUpdate[];
   unchanged: MetadataField[];
   missing: MetadataField[];
+  unanswered: MetadataField[];
 }
 
 function planUpdates(
@@ -439,7 +442,12 @@ function planUpdates(
   frontMatter: Record<string, unknown>,
   live: Record<string, unknown>,
 ): Plan {
-  const plan: Plan = { updates: [], unchanged: [], missing: [] };
+  const plan: Plan = {
+    updates: [],
+    unchanged: [],
+    missing: [],
+    unanswered: [],
+  };
   // Every field is guarded on the same set that built the tool schema, so a
   // disabled field is never written and its existing value is left as it is —
   // not deleted (#305).
@@ -457,9 +465,10 @@ function planUpdates(
     ) {
       plan.unchanged.push(field);
     } else if (value === "") {
-      // A choice field that may answer none has answered; one that must is
-      // reported as unanswered instead (#322).
-      if (!choiceOf(field)) plan.missing.push(field);
+      // A choice field that may answer none has answered; one that must has
+      // not (#322).
+      if (requiresChoice(field)) plan.unanswered.push(field);
+      else if (!choiceOf(field)) plan.missing.push(field);
     } else {
       plan.updates.push({
         field,
@@ -469,24 +478,6 @@ function planUpdates(
     }
   }
   return plan;
-}
-
-// The fields that must name a value, would have been written, and did not get
-// one. A preserved field that is already populated would not be written
-// whatever came back, so its answer does not matter and is not reported.
-function unansweredChoices(
-  metadata: FieldValues,
-  settings: MetadataConfig,
-  frontMatter: Record<string, unknown>,
-): MetadataField[] {
-  const fields = enabledFields(settings);
-  return METADATA_FIELDS.filter(
-    (field) =>
-      fields.has(field) &&
-      requiresChoice(field) &&
-      metadata[field] === undefined &&
-      willWrite(field, settings, frontMatter),
-  );
 }
 
 // The value that would actually be written, or "" for nothing. Judged on that,
