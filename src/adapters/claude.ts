@@ -80,11 +80,6 @@ const AUTO_FAMILY: ModelFamily = {
   effort: "low",
 };
 
-// First match wins. The fable and mythos families match by prefix, so later
-// releases are handled without a code change. Claude Opus 5.5 and Claude
-// Sonnet 5.5 match by their version (dated snapshots of them included), not
-// by family, because Claude Opus 5 and Claude Sonnet 5 still accept forcing
-// (#341).
 // Forced, like FORCED_FAMILY, but sending no effort: the API rejects effort on
 // Claude Haiku 4.5 and Claude Sonnet 4.5 with an error, and a saved
 // claude-haiku-4-5 is still accepted (#341). Whether older models accept it is
@@ -92,6 +87,11 @@ const AUTO_FAMILY: ModelFamily = {
 // failing.
 const NO_EFFORT_FAMILY: ModelFamily = { toolChoice: "forced", maxTokens: 2048 };
 
+// First match wins. The fable and mythos families match by prefix, so later
+// releases are handled without a code change. Claude Opus 5.5 and Claude
+// Sonnet 5.5 match by their version (dated snapshots of them included), not
+// by family, because Claude Opus 5 and Claude Sonnet 5 still accept forcing
+// (#341).
 const MODEL_FAMILIES: ReadonlyArray<{ match: RegExp; family: ModelFamily }> = [
   { match: /^claude-(?:haiku|sonnet)-4-5/, family: NO_EFFORT_FAMILY },
   {
