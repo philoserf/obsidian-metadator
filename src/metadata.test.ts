@@ -620,6 +620,75 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
   });
 
+  // Populated under preserve in the snapshot, so kind was not in play; cleared
+  // while the call ran, and the model names nothing from the list (#394).
+  function kindClearedDuringCall() {
+    const { app, fm } = makeApp({
+      frontmatter: { kind: "journal", description: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      delete fm.kind;
+      return toolUseResponse({ description: "D", kind: "essay" });
+    });
+    const settings = makeSettings({
+      enableTitle: false,
+      descriptionPolicy: "regenerate",
+      enableKind: true,
+      kindPolicy: "preserve",
+      kindValues: ["log", "note"],
+    });
+    return { app, settings };
+  }
+
+  test("a kind the run was never asked to write is not unanswered when the user clears it during the call (#394)", async () => {
+    const { app, settings } = kindClearedDuringCall();
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      settings,
+    );
+    expect(result).toMatchObject({ kind: "changed" });
+  });
+
+  test("nor an off-list kind under regenerate that the user clears during the call (#394)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { kind: "journal", description: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      delete fm.kind;
+      return toolUseResponse({ description: "D", kind: "essay" });
+    });
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        enableTitle: false,
+        descriptionPolicy: "regenerate",
+        enableKind: true,
+        kindPolicy: "regenerate",
+        kindValues: ["log", "note"],
+      }),
+    );
+    expect(result).toMatchObject({ kind: "changed" });
+  });
+
+  test("nor in a dry run's preview (#394)", async () => {
+    const { app, settings } = kindClearedDuringCall();
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      settings,
+      { dryRun: true },
+    );
+    expect(result).toMatchObject({
+      kind: "preview",
+      proposed: { description: "D" },
+      unanswered: [],
+    });
+  });
+
   test("regenerate never overwrites an off-list choice typed during the call, though the cache lags (#393)", async () => {
     // The plan sees the listed value the cache still holds; only the write
     // sees the off-list value the user typed during the call.
