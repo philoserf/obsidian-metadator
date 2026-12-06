@@ -242,6 +242,23 @@ describe("metadator:generate dry-run", () => {
     });
   });
 
+  test("names the fields the model left blank (#390)", async () => {
+    mockCreate.mockResolvedValueOnce(toolUse({ description: "", title: "T" }));
+
+    const out = await run(
+      makeApp({ frontmatter: {} }),
+      settings({ descriptionPolicy: "regenerate", titlePolicy: "regenerate" }),
+      dryRun,
+    );
+
+    expect(out).toEqual({
+      status: "preview",
+      file: "Inbox/X.md",
+      title: "T",
+      missing: ["description"],
+    });
+  });
+
   test("skips like a real run, before any call", async () => {
     const out = await run(
       makeApp({ frontmatter: { title: "Kept", description: "Kept" } }),

@@ -467,6 +467,29 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
   });
 
+  test("a dry run lists a blank answer as missing, as a real run reports it (#390)", async () => {
+    const { app } = makeApp({ frontmatter: {}, snapshotCache: true });
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "", title: "T" }),
+    );
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+      { dryRun: true },
+    );
+
+    expect(result).toMatchObject({
+      kind: "preview",
+      proposed: { title: "T" },
+      missing: ["description"],
+    });
+  });
+
   test("a dry run lists a field whose answer matches the note as unchanged (#372)", async () => {
     const { app } = makeApp({
       frontmatter: { description: "same", title: "Old" },

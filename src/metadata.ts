@@ -145,14 +145,17 @@ export type FileResult = { kind: "changed"; file: TFile } | NotWritten;
 // `proposed` holds the values a run would write; a field left out would not be
 // written: disabled, preserved and already populated, blank in the model's
 // answer, or already holding that value or (under preserve) a value typed
-// during the call — those last are named in `unchanged` (#372, #390). `unanswered` names the fields that must answer and did not (#322), so a
-// preview reports what a real run would report beside what it would write.
+// during the call. `unchanged` names the kept fields (#372, #390), `missing`
+// the blank answers that make a real run `nothing_written` (#390), and
+// `unanswered` the fields that must answer and did not (#322), so a preview
+// reports what a real run would report beside what it would write.
 export type PreviewResult =
   | {
       kind: "preview";
       file: TFile;
       proposed: FieldValues;
       unchanged: MetadataField[];
+      missing: MetadataField[];
       unanswered: MetadataField[];
     }
   | NotWritten;
@@ -251,7 +254,14 @@ export async function generateMetadataForFile(
     if (opts.dryRun) {
       const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
-      return { kind: "preview", file, proposed, unchanged, unanswered };
+      return {
+        kind: "preview",
+        file,
+        proposed,
+        unchanged,
+        missing,
+        unanswered,
+      };
     }
     const outcome = await writeUpdates(
       app,

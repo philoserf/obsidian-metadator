@@ -29,8 +29,8 @@ import {
 // display only. A `preview` (from `dry-run`) carries only the fields the run
 // would write, with the values it would write, `unchanged` for fields the
 // note already holds, the answer itself or a preserve value typed during the
-// call (#372, #390), and `unanswered` when a field
-// that must answer did not (#322); nothing was written. An error from a run
+// call (#372, #390), `missing` for fields the model left blank (#390), and
+// `unanswered` when a field that must answer did not (#322); nothing was written. An error from a run
 // that reached the note also carries what the note now holds, because some
 // fields may have been written before or beside the failure.
 export type CliOutput =
@@ -43,6 +43,7 @@ export type CliOutput =
       status: "preview";
       file: string;
       unchanged?: MetadataField[];
+      missing?: MetadataField[];
       unanswered?: MetadataField[];
     } & FieldValues)
   | ({ status: "error"; file?: string; reason: string } & FieldValues<unknown>);
@@ -215,6 +216,7 @@ export async function runCliGenerate(
         file: path,
         ...preview.proposed,
         ...(preview.unchanged.length > 0 && { unchanged: preview.unchanged }),
+        ...(preview.missing.length > 0 && { missing: preview.missing }),
         ...(preview.unanswered.length > 0 && {
           unanswered: preview.unanswered,
         }),
