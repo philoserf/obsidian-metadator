@@ -128,6 +128,19 @@ describe("no skip is silent (#237)", () => {
     expect(shown()[0]).toContain("billed");
   });
 
+  test("an answer the note already holds says so, not 'nothing usable' (#372)", async () => {
+    mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
+
+    await generateMetadata(
+      makeApp({ frontmatter: { description: "d", title: "T" } }),
+      settings({ descriptionPolicy: "regenerate", titlePolicy: "regenerate" }),
+    );
+
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain("already holds");
+    expect(shown()[0]).toContain("billed");
+  });
+
   test("a missing API key is reported from the typed reason", async () => {
     await generateMetadata(makeApp({}), settings({ anthropicApiKey: "" }));
 

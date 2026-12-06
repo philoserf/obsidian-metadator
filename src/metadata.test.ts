@@ -463,9 +463,33 @@ describe("concurrent edits during the API call (#178)", () => {
     );
 
     expect(writes()).toBe(0);
+    // Its own reason: the model answered, and the answer was already there.
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("a dry run lists a field whose answer matches the note as unchanged (#372)", async () => {
+    const { app } = makeApp({
+      frontmatter: { description: "same", title: "Old" },
+      snapshotCache: true,
+    });
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "same", title: "New" }),
+    );
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+      { dryRun: true },
+    );
+
     expect(result).toMatchObject({
-      kind: "skipped",
-      reason: "nothing_written",
+      kind: "preview",
+      proposed: { title: "New" },
+      unchanged: ["description"],
     });
   });
 

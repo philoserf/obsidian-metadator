@@ -59,10 +59,11 @@ export function stripSurroundingQuotes(str: string): string {
   return trimmed;
 }
 
-// Why a file was passed over. A closed union, not prose: six of these mean
-// materially different things to a user, and two are load-bearing —
-// "nothing_written" is the only skip that follows a *billed* API call, and
-// "locked" is the only one that means "try again in a minute". Recovering that
+// Why a file was passed over. A closed union, not prose: these mean
+// materially different things to a user, and three are load-bearing —
+// "nothing_written" and "unchanged" are the skips that follow a *billed* API
+// call (an answer with nothing usable in it, and one the note already holds,
+// #372), and "locked" is the only one that means "try again in a minute". Recovering that
 // from a sentence meant an exported string constant compared with === , which
 // is a missing case in the union wearing a disguise, and it only ever scaled
 // to the one case someone needed (#234).
@@ -74,7 +75,8 @@ export type SkipReason =
   | "already_populated"
   | "cancelled"
   | "locked"
-  | "nothing_written";
+  | "nothing_written"
+  | "unchanged";
 
 // Whether a field would be written, given the note's frontmatter. An empty
 // field is written. A populated one is kept under `preserve` and replaced
@@ -87,7 +89,9 @@ export type SkipReason =
 // The one answer, asked by shouldGenerate before the call, by planUpdates
 // after it, and by the unanswered-choice check. If they disagreed, a call
 // would be billed and nothing written from it, or a field reported unanswered
-// that would never have been written. Each caller asks only about enabled
+// that would never have been written. planUpdates also passes over a value the
+// note already holds, which only the answer can show; that is reported as
+// "unchanged", not as a disagreement (#372). Each caller asks only about enabled
 // fields, so a disabled one is never written. A note where no enabled field
 // would be written is not worth a call, and with every field off no note is,
 // so no entry point reaches the API (#305).
@@ -133,14 +137,16 @@ export type FileResult = { kind: "changed"; file: TFile } | NotWritten;
 // A dry run makes the same billed call and writes nothing. Its own result type,
 // so the command — which never previews — cannot be handed a preview.
 // `proposed` holds the values a run would write; a field left out would not be
-// written: disabled, preserved and already populated, or blank in the model's
-// answer. `unanswered` names the fields that must answer and did not (#322), so a
+// written: disabled, preserved and already populated, blank in the model's
+// answer, or already holding that value — those last are named in
+// `unchanged` (#372). `unanswered` names the fields that must answer and did not (#322), so a
 // preview reports what a real run would report beside what it would write.
 export type PreviewResult =
   | {
       kind: "preview";
       file: TFile;
       proposed: FieldValues;
+      unchanged: MetadataField[];
       unanswered: MetadataField[];
     }
   | NotWritten;
@@ -224,7 +230,7 @@ export async function generateMetadataForFile(
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "nothing_written" };
     }
-    const updates = planUpdates(metadata, settings, frontMatter);
+    const { updates, unchanged } = planUpdates(metadata, settings, frontMatter);
     // Judged on the note as it is now, not the snapshot: a kind set by hand
     // during the call means there is nothing to report.
     const unanswered = unansweredChoices(
@@ -235,7 +241,7 @@ export async function generateMetadataForFile(
     if (opts.dryRun) {
       const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
-      return { kind: "preview", file, proposed, unanswered };
+      return { kind: "preview", file, proposed, unchanged, unanswered };
     }
     const outcome = await writeUpdates(
       app,
@@ -272,9 +278,14 @@ export async function generateMetadataForFile(
         error: unansweredError,
       };
     }
-    return outcome.changed
-      ? { kind: "changed", file }
-      : { kind: "skipped", file, reason: "nothing_written" };
+    if (outcome.changed) return { kind: "changed", file };
+    // Planned nothing because every answer was already there: the model did
+    // its job, so this is not "nothing usable".
+    const reason =
+      updates.length === 0 && unchanged.length > 0
+        ? "unchanged"
+        : "nothing_written";
+    return { kind: "skipped", file, reason };
   } catch (error) {
     if (opts.signal?.aborted || isAbortError(error)) {
       return { kind: "skipped", file, reason: "cancelled" };
@@ -374,13 +385,14 @@ interface FieldUpdate {
   policy: WritePolicy;
 }
 
-// What a run would write. Decided whole before any write, so a dry run can
-// report it and a real run writes exactly this.
+// What a run would write, and the fields passed over because the note already
+// holds the answer. Decided whole before any write, so a dry run can report it
+// and a real run writes exactly this.
 function planUpdates(
   metadata: FieldValues,
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
-): FieldUpdate[] {
+): { updates: FieldUpdate[]; unchanged: MetadataField[] } {
   const updates: FieldUpdate[] = [];
   // Every update is guarded on the same set that built the tool schema, so a
   // disabled field is never written and its existing value is left as it is —
@@ -408,11 +420,15 @@ function planUpdates(
   //
   // A value the note already holds is left alone the same way: under
   // `regenerate`, writing it changes nothing but the file's mtime (#372).
-  return updates.filter(
-    (u) =>
-      willWrite(u.field, settings, frontMatter) &&
-      frontMatter[u.fieldName] !== u.value,
+  const writable = updates.filter((u) =>
+    willWrite(u.field, settings, frontMatter),
   );
+  return {
+    updates: writable.filter((u) => frontMatter[u.fieldName] !== u.value),
+    unchanged: writable
+      .filter((u) => frontMatter[u.fieldName] === u.value)
+      .map((u) => u.field),
+  };
 }
 
 // The fields that must name a value, would have been written, and did not get

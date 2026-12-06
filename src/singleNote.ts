@@ -100,6 +100,8 @@ function skipNotice(reason: SkipReason): string {
       // The only skip that follows a billed call, so it says so rather than
       // sharing the quiet "nothing to do" wording.
       return "The model returned nothing usable, so nothing was written. The request was still billed.";
+    case "unchanged":
+      return "The model's answer is what the note already holds, so nothing was written. The request was still billed.";
   }
 }
 
