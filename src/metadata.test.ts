@@ -641,25 +641,120 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
   });
 
-  test("a run cancelled between planning and writing is cancelled, not unchanged (#390)", async () => {
-    const { app } = makeApp({
-      frontmatter: { title: "" },
-      snapshotCache: true,
-    });
-    const controller = new AbortController();
+  // Each field ends written, kept, blank, none or not reached, and the reason
+  // follows from those (#390): an abort that leaves a field unwritten after a
+  // billed call is its own reason, never a verdict on the answer.
+  function abortAtLiveRead(app: unknown, controller: AbortController) {
     let answered = false;
-    mockCreate.mockImplementationOnce(async () => {
-      answered = true;
-      return toolUseResponse({ title: "Model Title" });
-    });
-    // The live read after the call is the last step before the writes.
-    const cache = app.metadataCache as unknown as {
+    const cache = (app as { metadataCache: unknown }).metadataCache as {
       getFileCache: (f: unknown) => unknown;
     };
     const read = cache.getFileCache.bind(cache);
     cache.getFileCache = (f) => {
       if (answered) controller.abort();
       return read(f);
+    };
+    return () => {
+      answered = true;
+    };
+  }
+
+  test("a run cancelled between planning and writing says it was billed (#390)", async () => {
+    const { app } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    const controller = new AbortController();
+    const answer = abortAtLiveRead(app, controller);
+    mockCreate.mockImplementationOnce(async () => {
+      answer();
+      return toolUseResponse({ title: "Model Title" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableDescription: false, titlePolicy: "preserve" }),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_after_call",
+    });
+  });
+
+  test("an abort as the answer arrives is a billed cancellation, not nothing usable (#390)", async () => {
+    const { app } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort();
+      return toolUseResponse({ title: "Model Title" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableDescription: false, titlePolicy: "preserve" }),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_after_call",
+    });
+  });
+
+  test("a cancellation outranks an unanswered kind it kept from being written (#390)", async () => {
+    const { app } = makeApp({
+      frontmatter: { title: "", kind: "" },
+      snapshotCache: true,
+    });
+    const controller = new AbortController();
+    const answer = abortAtLiveRead(app, controller);
+    mockCreate.mockImplementationOnce(async () => {
+      answer();
+      return toolUseResponse({ title: "Model Title" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        enableDescription: false,
+        titlePolicy: "preserve",
+        enableKind: true,
+      }),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_after_call",
+    });
+  });
+
+  test("an abort after every write has run does not undo the outcome (#390)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    const controller = new AbortController();
+    mockCreate.mockResolvedValueOnce(toolUseResponse({ title: "Model Title" }));
+    const fileManager = app.fileManager as unknown as {
+      processFrontMatter: (
+        f: unknown,
+        fn: (fm: Record<string, unknown>) => void,
+      ) => Promise<void>;
+    };
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, fn) => {
+      fm.title = "typed, not yet in the cache";
+      await original(f, fn);
+      controller.abort();
     };
 
     const result = await generateMetadataForFile(
@@ -669,7 +764,25 @@ describe("concurrent edits during the API call (#178)", () => {
       { signal: controller.signal },
     );
 
-    expect(result).toMatchObject({ kind: "skipped", reason: "cancelled" });
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("a valid 'none' is an answer, not nothing usable (#390)", async () => {
+    const { app } = makeApp({ frontmatter: {}, snapshotCache: true });
+    mockCreate.mockResolvedValueOnce(toolUseResponse({ eyebrow: "" }));
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        enableDescription: false,
+        enableTitle: false,
+        enableEyebrow: true,
+        eyebrowPolicy: "regenerate",
+      }),
+    );
+
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
   });
 
   test("regenerate keeps an off-list kind typed during the call (#390)", async () => {

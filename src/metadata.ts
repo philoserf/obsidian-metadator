@@ -60,10 +60,11 @@ export function stripSurroundingQuotes(str: string): string {
 }
 
 // Why a file was passed over. A closed union, not prose: these mean
-// materially different things to a user, and three are load-bearing —
-// "nothing_written" and "unchanged" are the skips that follow a *billed* API
-// call (an answer with nothing usable in it, and one whose fields the note
-// already holds, #372, #390), and "locked" is the only one that means "try again in a minute". Recovering that
+// materially different things to a user, and four are load-bearing —
+// "nothing_written", "unchanged" and "cancelled_after_call" are the skips that
+// follow a *billed* API call (an answer a field came back blank in; one with
+// nothing that needed writing, #372; and a run stopped before its writes,
+// #390), and "locked" is the only one that means "try again in a minute". Recovering that
 // from a sentence meant an exported string constant compared with === , which
 // is a missing case in the union wearing a disguise, and it only ever scaled
 // to the one case someone needed (#234).
@@ -74,6 +75,7 @@ export type SkipReason =
   | "no_api_key"
   | "already_populated"
   | "cancelled"
+  | "cancelled_after_call"
   | "locked"
   | "nothing_written"
   | "unchanged";
@@ -126,9 +128,9 @@ export function shouldGenerate(
 // as `hasChanges === false` and the file was reported as skipped (#187).
 interface WriteOutcome {
   changed: boolean;
-  // Writes that ran and changed nothing: a preserve field the note had filled
-  // by the time of the write (update_if_empty), or a value it already held.
-  refused: number;
+  // The abort signal ended the loop with a planned write never attempted. An
+  // abort after the last write is not a stop: every field had its outcome.
+  stopped: boolean;
   failures: { field: string; error: unknown }[];
 }
 
@@ -232,7 +234,7 @@ export async function generateMetadataForFile(
       opts.signal,
     );
     if (opts.signal?.aborted) {
-      return { kind: "skipped", file, reason: "nothing_written" };
+      return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
     // The note as it is now, not the snapshot. A kind set by hand during the
     // call means there is nothing to report, and a field edited during the
@@ -261,6 +263,12 @@ export async function generateMetadataForFile(
     const partial = outcome.changed ? " (other fields were written)" : "";
     const unansweredError =
       unanswered.length > 0 ? new UnansweredChoiceError(unanswered) : undefined;
+    // Stopped before any write landed: some field was never reached, so the
+    // outcome says nothing about the answer or the note, only that the call
+    // was paid for. It outranks an unanswered field the stop kept unwritten.
+    if (!outcome.changed && outcome.stopped && outcome.failures.length === 0) {
+      return { kind: "skipped", file, reason: "cancelled_after_call" };
+    }
     if (outcome.failures.length > 0) {
       // A write that threw is not "nothing to do": the request was made and
       // billed, and the note did not get what the user asked for. Report it as
@@ -287,23 +295,11 @@ export async function generateMetadataForFile(
       };
     }
     if (outcome.changed) return { kind: "changed", file };
-    // Stopped before any write landed: a cancellation, not a verdict on the
-    // note or the answer.
-    if (opts.signal?.aborted) {
-      return { kind: "skipped", file, reason: "cancelled" };
-    }
-    // Nothing changed. A field the model left blank is "nothing usable",
-    // whatever else happened. Otherwise every field it was asked for is one the
-    // note holds: passed over in the plan, or refused at write time by
-    // update_if_empty because the user's value reached the file before the
-    // metadata cache (#390). Counted, not inferred: every planned write must
-    // have run and been refused.
-    const reason =
-      missing.length === 0 &&
-      (unchanged.length > 0 || updates.length > 0) &&
-      outcome.refused === updates.length
-        ? "unchanged"
-        : "nothing_written";
+    // Every field was reached and none written. Each ended kept (passed over
+    // in the plan, or refused at write time because the user's value reached
+    // the file before the metadata cache), a valid "none", or blank; one blank
+    // field makes the answer "nothing usable", whatever the others did (#390).
+    const reason = missing.length > 0 ? "nothing_written" : "unchanged";
     return { kind: "skipped", file, reason };
   } catch (error) {
     if (opts.signal?.aborted || isAbortError(error)) {
@@ -531,13 +527,11 @@ async function writeUpdates(
     }
   }
 
-  let refused = 0;
   for (const u of updates) {
-    if (signal?.aborted) break;
-    const failed = failures.length;
+    if (signal?.aborted)
+      return { changed: hasChanges, stopped: true, failures };
     if (await writeField(u)) hasChanges = true;
-    else if (failures.length === failed) refused++;
   }
 
-  return { changed: hasChanges, refused, failures };
+  return { changed: hasChanges, stopped: false, failures };
 }
