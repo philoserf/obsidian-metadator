@@ -8,14 +8,13 @@ import type MetadataToolPlugin from "./main";
 import {
   areFieldNamesDistinct,
   CHOICE_VALUE_MAX_LENGTH,
-  CHOICE_VALUES_KEY,
   CHOICE_VALUES_MAX,
   type ChoiceValuesKey,
+  choiceOf,
   DEFAULT_SETTINGS,
-  type FIELD_NAME_KEY,
-  type FIELD_PROMPT_KEY,
   FIELDS,
   type FieldDescriptor,
+  type FieldKey,
   isModelId,
   MAX_CONTENT_TOKEN_LIMIT,
   METADATA_FIELDS,
@@ -85,10 +84,10 @@ export function apiKeyStatus(id: string, onDevice: readonly string[]): string {
     : `This device's keychain has no secret named "${id}". Add your key in Settings → Keychain under that name, or choose another secret here.`;
 }
 
-type FieldNameKey = (typeof FIELD_NAME_KEY)[MetadataField];
-type PromptKey = (typeof FIELD_PROMPT_KEY)[MetadataField];
+type FieldNameKey = FieldKey<"nameKey">;
+type PromptKey = FieldKey<"promptKey">;
 const CHOICE_KEYS: ReadonlySet<string> = new Set(
-  Object.values(CHOICE_VALUES_KEY),
+  METADATA_FIELDS.flatMap((f) => choiceOf(f)?.valuesKey ?? []),
 );
 
 // A choice list is edited as one comma-separated line. Splitting here and

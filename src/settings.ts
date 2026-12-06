@@ -178,71 +178,39 @@ export const FIELDS = {
 export const METADATA_FIELDS = Object.keys(FIELDS) as readonly MetadataField[];
 
 type Fields = typeof FIELDS;
-type RequiredFacet = Exclude<keyof FieldDescriptor, "choice" | "policyReason">;
-type FieldMap<K extends RequiredFacet> = {
-  readonly [F in MetadataField]: Fields[F][K];
-};
 
-// One facet of every descriptor, keyed by field. The cast is the one place
-// Object.fromEntries' loose type is narrowed back to what the loop builds.
-function fieldMap<K extends RequiredFacet>(facet: K): FieldMap<K> {
-  return Object.fromEntries(
-    METADATA_FIELDS.map((f) => [f, FIELDS[f][facet]]),
-  ) as FieldMap<K>;
-}
+// One settings-key facet across every field: FieldKey<"nameKey"> is every
+// field-name setting.
+export type FieldKey<
+  K extends "nameKey" | "enableKey" | "policyKey" | "promptKey",
+> = Fields[MetadataField][K];
 
-export const FIELD_LABEL = fieldMap("label");
-export const FIELD_NAME_KEY = fieldMap("nameKey");
-export const FIELD_ENABLE_KEY = fieldMap("enableKey");
-export const FIELD_POLICY_KEY = fieldMap("policyKey");
-export const FIELD_PROMPT_KEY = fieldMap("promptKey");
-export const FIELD_SCHEMA_DESCRIPTION = fieldMap("schemaDescription");
-
-// The fields that declare a choice part.
-export type ChoiceField = {
-  [F in MetadataField]: Fields[F] extends { choice: object } ? F : never;
-}[MetadataField];
-
-type ChoiceFacet<
-  F extends ChoiceField,
-  K extends "valuesKey" | "allowsNone",
-> = Fields[F] extends { choice: Record<K, infer V> } ? V : never;
-
-function choiceMap<K extends "valuesKey" | "allowsNone">(
-  facet: K,
-): { readonly [F in ChoiceField]: ChoiceFacet<F, K> } {
-  const out: Partial<Record<MetadataField, unknown>> = {};
-  for (const f of METADATA_FIELDS) {
-    // Widened to the interface, where `choice` is optional on every field.
-    const descriptor: FieldDescriptor = FIELDS[f];
-    if (descriptor.choice) out[f] = descriptor.choice[facet];
-  }
-  return out as { readonly [F in ChoiceField]: ChoiceFacet<F, K> };
-}
-
-// The choice fields and where each keeps its allowed values. A field absent
-// here is free text.
-export const CHOICE_VALUES_KEY = choiceMap("valuesKey");
-export const CHOICE_ALLOWS_NONE = choiceMap("allowsNone");
-
-export type ChoiceValuesKey = (typeof CHOICE_VALUES_KEY)[ChoiceField];
+// Where the choice fields keep their allowed values.
+export type ChoiceValuesKey = Extract<
+  Fields[MetadataField],
+  { choice: object }
+>["choice"]["valuesKey"];
 // The settings a choice field reads its values from.
 export type ChoiceSettings = Pick<MetadataToolSettings, ChoiceValuesKey>;
 
 // Every settings key some field's descriptor names: the per-field settings,
 // as opposed to the plugin-wide ones.
 export type FieldSettingKey =
-  | Fields[MetadataField]["nameKey" | "enableKey" | "policyKey" | "promptKey"]
+  | FieldKey<"nameKey" | "enableKey" | "policyKey" | "promptKey">
   | ChoiceValuesKey;
 
-function isChoiceField(field: MetadataField): field is ChoiceField {
-  return Object.hasOwn(CHOICE_VALUES_KEY, field);
+// A field's choice part, or undefined for a free-text field. Widened to the
+// interface, where `choice` is optional on every field.
+export function choiceOf(field: MetadataField): FieldDescriptor["choice"] {
+  const descriptor: FieldDescriptor = FIELDS[field];
+  return descriptor.choice;
 }
 
 // A choice field that must name a value: no "none" in its schema, and an
 // answer off the list is reported rather than passed over in silence.
 export function requiresChoice(field: MetadataField): boolean {
-  return isChoiceField(field) && !CHOICE_ALLOWS_NONE[field];
+  const choice = choiceOf(field);
+  return choice !== undefined && !choice.allowsNone;
 }
 
 // Bounds on a choice list, so a stray paste cannot become a tool schema of
@@ -255,19 +223,17 @@ export function choiceValues(
   settings: ChoiceSettings,
   field: MetadataField,
 ): readonly string[] | undefined {
-  return isChoiceField(field) ? settings[CHOICE_VALUES_KEY[field]] : undefined;
+  const choice = choiceOf(field);
+  return choice ? settings[choice.valuesKey] : undefined;
 }
 
-type FieldToggles = Pick<
-  MetadataToolSettings,
-  (typeof FIELD_ENABLE_KEY)[MetadataField]
->;
+type FieldToggles = Pick<MetadataToolSettings, FieldKey<"enableKey">>;
 
 // The one answer to "which fields does a run generate?". The command, the CLI
 // handler, the tool schema, the prompt and the write loop all
 // read it, so no two of them can disagree about a field being on (#305).
 export function enabledFields(settings: FieldToggles): Set<MetadataField> {
-  return new Set(METADATA_FIELDS.filter((f) => settings[FIELD_ENABLE_KEY[f]]));
+  return new Set(METADATA_FIELDS.filter((f) => settings[FIELDS[f].enableKey]));
 }
 
 export function anyFieldEnabled(settings: FieldToggles): boolean {
@@ -287,14 +253,13 @@ export const NO_FIELDS_ENABLED_MESSAGE =
 // Shared so the load-time and edit-time rules cannot drift apart, the same
 // reason isEmptyValue lives on its own.
 export function areFieldNamesDistinct(
-  names: Pick<MetadataToolSettings, (typeof FIELD_NAME_KEY)[MetadataField]> &
-    FieldToggles,
+  names: Pick<MetadataToolSettings, FieldKey<"nameKey">> & FieldToggles,
 ): boolean {
   // Only the names actually in use. A disabled field's name is inert —
   // shouldGenerate does not consult it, buildPrompt omits its instruction, and
   // the write loop never queues an update for it — so a stale value there
   // cannot clobber anything and must not be treated as if it could (#248).
-  const inUse = [...enabledFields(names)].map((f) => names[FIELD_NAME_KEY[f]]);
+  const inUse = [...enabledFields(names)].map((f) => names[FIELDS[f].nameKey]);
   return new Set(inUse).size === inUse.length;
 }
 

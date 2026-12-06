@@ -5,7 +5,6 @@ import {
   CURRENT_SCHEMA_VERSION,
   DEFAULT_SETTINGS,
   enabledFields,
-  FIELD_NAME_KEY,
   FIELDS,
   type FieldSettingKey,
   isModelId,
@@ -354,7 +353,7 @@ export function migrateSettings(loaded: unknown): MigrationResult {
       "[Metadator] Frontmatter field names collide; resetting them all to their defaults.",
     );
     for (const field of METADATA_FIELDS) {
-      const key = FIELD_NAME_KEY[field];
+      const key = FIELDS[field].nameKey;
       normalized[key] = DEFAULT_SETTINGS[key];
     }
   } else {
@@ -366,11 +365,11 @@ export function migrateSettings(loaded: unknown): MigrationResult {
     // the names as loaded, so two disabled fields sharing a name both reset.
     const enabled = enabledFields(normalized);
     const loadedNames = METADATA_FIELDS.map(
-      (f) => normalized[FIELD_NAME_KEY[f]],
+      (f) => normalized[FIELDS[f].nameKey],
     );
     for (const field of METADATA_FIELDS) {
       if (enabled.has(field)) continue;
-      const key = FIELD_NAME_KEY[field];
+      const key = FIELDS[field].nameKey;
       const name = normalized[key];
       if (loadedNames.filter((n) => n === name).length < 2) continue;
       console.warn(

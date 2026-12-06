@@ -19,8 +19,7 @@ import { buildPrompt } from "./prompt";
 import {
   choiceValues,
   enabledFields,
-  FIELD_NAME_KEY,
-  FIELD_POLICY_KEY,
+  FIELDS,
   type FieldValues,
   METADATA_FIELDS,
   type MetadataConfig,
@@ -100,9 +99,9 @@ function willWrite(
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
 ): boolean {
-  const existing = frontMatter[settings[FIELD_NAME_KEY[field]]];
+  const existing = frontMatter[settings[FIELDS[field].nameKey]];
   if (isEmptyValue(existing)) return true;
-  if (settings[FIELD_POLICY_KEY[field]] === "preserve") return false;
+  if (settings[FIELDS[field].policyKey] === "preserve") return false;
   const values = choiceValues(settings, field);
   return (
     values === undefined ||
@@ -409,9 +408,9 @@ function planUpdates(
     if (value === "") continue;
     updates.push({
       field,
-      fieldName: settings[FIELD_NAME_KEY[field]],
+      fieldName: settings[FIELDS[field].nameKey],
       value,
-      policy: settings[FIELD_POLICY_KEY[field]],
+      policy: settings[FIELDS[field].policyKey],
     });
   }
 
