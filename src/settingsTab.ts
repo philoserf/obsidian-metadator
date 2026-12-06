@@ -9,6 +9,7 @@ import {
   areFieldNamesDistinct,
   CHOICE_VALUE_MAX_LENGTH,
   CHOICE_VALUES_MAX,
+  type Choice,
   type ChoiceValuesKey,
   choiceOf,
   DEFAULT_SETTINGS,
@@ -208,11 +209,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
 
   // Takes the descriptor's choice part whole, so the row's key and the rule
   // its text states cannot come from two different fields.
-  private choices(
-    label: string,
-    choice: NonNullable<FieldDescriptor["choice"]>,
-    disabled?: () => boolean,
-  ) {
+  private choices(label: string, choice: Choice, disabled?: () => boolean) {
     const key: ChoiceValuesKey = choice.valuesKey;
     return {
       name: `${label} values`,
@@ -255,6 +252,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
   // One field's group: its toggle, then the rows the toggle governs.
   private fieldGroup(field: MetadataField, disabled: () => boolean) {
     const d: FieldDescriptor = FIELDS[field];
+    const choice = choiceOf(field);
     return {
       type: "group" as const,
       heading: d.label,
@@ -265,7 +263,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           control: { type: "toggle" as const, key: d.enableKey },
         },
         this.fieldName(d.label, d.nameKey, disabled),
-        ...(d.choice ? [this.choices(d.label, d.choice, disabled)] : []),
+        ...(choice ? [this.choices(d.label, choice, disabled)] : []),
         this.prompt(d.label, d.promptKey, disabled),
       ],
     };

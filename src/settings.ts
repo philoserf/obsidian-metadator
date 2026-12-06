@@ -199,11 +199,14 @@ export type FieldSettingKey =
   | FieldKey<"nameKey" | "enableKey" | "policyKey" | "promptKey">
   | ChoiceValuesKey;
 
-// A field's choice part, or undefined for a free-text field. Widened to the
-// interface, where `choice` is optional on every field.
-export function choiceOf(field: MetadataField): FieldDescriptor["choice"] {
-  const descriptor: FieldDescriptor = FIELDS[field];
-  return descriptor.choice;
+// What choiceOf answers: the descriptor's choice part, its key narrowed to
+// the choice fields' own, so a list setting of some other kind cannot widen it.
+export type Choice = { valuesKey: ChoiceValuesKey; allowsNone: boolean };
+
+// A field's choice part, or undefined for a free-text field.
+export function choiceOf(field: MetadataField): Choice | undefined {
+  const descriptor: Fields[MetadataField] = FIELDS[field];
+  return "choice" in descriptor ? descriptor.choice : undefined;
 }
 
 // A choice field that must name a value: no "none" in its schema, and an
