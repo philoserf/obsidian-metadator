@@ -10,6 +10,7 @@ import {
   CHOICE_VALUE_MAX_LENGTH,
   CHOICE_VALUES_KEY,
   CHOICE_VALUES_MAX,
+  type ChoiceField,
   type ChoiceValuesKey,
   DEFAULT_SETTINGS,
   type FIELD_NAME_KEY,
@@ -20,6 +21,7 @@ import {
   type MetadataToolSettings,
   MODEL_OPTION_LABELS,
   PROMPT_MAX_LENGTH,
+  requiresChoice,
   TRUNCATE_METHOD_LABELS,
   WRITE_POLICY_LABELS,
 } from "./settings";
@@ -200,14 +202,13 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     };
   }
 
-  private choices(
-    label: string,
-    key: ChoiceValuesKey,
-    disabled?: () => boolean,
-  ) {
+  private choices(label: string, field: ChoiceField, disabled?: () => boolean) {
+    const key: ChoiceValuesKey = CHOICE_VALUES_KEY[field];
     return {
       name: `${label} values`,
-      desc: `The values ${label.toLowerCase()} may take, separated by commas. The model picks one or none; anything else it returns is not written.`,
+      desc: requiresChoice(field)
+        ? `The values ${label.toLowerCase()} may take, separated by commas. The model must pick one; when it names none from the list, nothing is written and the run says so. An existing value off the list is never replaced.`
+        : `The values ${label.toLowerCase()} may take, separated by commas. The model picks one or none; anything else it returns is not written. An existing value off the list is never replaced.`,
       control: {
         type: "text" as const,
         key,
@@ -418,7 +419,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
             control: { type: "toggle", key: "enableEyebrow" },
           },
           this.fieldName("Eyebrow", "eyebrowFieldName", eyebrowOff),
-          this.choices("Eyebrow", "eyebrowValues", eyebrowOff),
+          this.choices("Eyebrow", "eyebrow", eyebrowOff),
           this.prompt("Eyebrow", "eyebrowPrompt", eyebrowOff),
         ],
       },
@@ -432,7 +433,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
             control: { type: "toggle", key: "enableKind" },
           },
           this.fieldName("Kind", "kindFieldName", kindOff),
-          this.choices("Kind", "kindValues", kindOff),
+          this.choices("Kind", "kind", kindOff),
           this.prompt("Kind", "kindPrompt", kindOff),
         ],
       },

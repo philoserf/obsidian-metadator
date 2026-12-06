@@ -270,6 +270,10 @@ describe("MetadataToolSettingTab", () => {
       expect(isDisabled(tab, key)).toBe(true);
     }
     const on = makeTab({ enableKind: true }).tab;
+    const desc = (key: string) =>
+      rows(on).find((r) => "control" in r && r.control?.key === key)?.desc;
+    expect(desc("kindValues")).not.toContain("or none");
+    expect(desc("eyebrowValues")).toContain("or none");
     expect(isDisabled(on, "kindValues")).toBe(false);
     expect(on.getControlValue("kindValues")).toBe(
       "reference, writing, principle, config, project, log",

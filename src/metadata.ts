@@ -17,6 +17,7 @@ import { acquire, release } from "./inFlight";
 import { logDebug, logError, newRequestId } from "./logger";
 import { buildPrompt } from "./prompt";
 import {
+  choiceValues,
   enabledFields,
   FIELD_NAME_KEY,
   FIELD_POLICY_KEY,
@@ -80,8 +81,25 @@ export type SkipReason =
 // and populated is the one case worth not billing a call for. A disabled field
 // never writes, so it never makes a request worth sending — with both off this
 // is false for every note, and no entry point reaches the API (#305).
-function willWrite(policy: WritePolicy, existing: unknown): boolean {
-  return policy === "preserve" ? isEmptyValue(existing) : true;
+//
+// A choice field never replaces a value off its list, whatever its policy:
+// such a value was set by something the list leaves out on purpose, like
+// kind's journal, index and archive, which templates and archiving set
+// (#322). The model can only answer from the list, so regenerate would
+// otherwise turn every journal into a log.
+function willWrite(
+  field: MetadataField,
+  settings: MetadataConfig,
+  frontMatter: Record<string, unknown>,
+): boolean {
+  const existing = frontMatter[settings[FIELD_NAME_KEY[field]]];
+  if (isEmptyValue(existing)) return true;
+  if (settings[FIELD_POLICY_KEY[field]] === "preserve") return false;
+  const values = choiceValues(settings, field);
+  return (
+    values === undefined ||
+    (typeof existing === "string" && values.includes(existing))
+  );
 }
 
 export function shouldGenerate(
@@ -90,12 +108,7 @@ export function shouldGenerate(
 ): boolean {
   const fields = enabledFields(settings);
   return METADATA_FIELDS.some(
-    (field) =>
-      fields.has(field) &&
-      willWrite(
-        settings[FIELD_POLICY_KEY[field]],
-        frontMatter[settings[FIELD_NAME_KEY[field]]],
-      ),
+    (field) => fields.has(field) && willWrite(field, settings, frontMatter),
   );
 }
 
@@ -120,8 +133,15 @@ export type Proposed = Partial<Record<MetadataField, string>>;
 
 // A dry run makes the same billed call and writes nothing. Its own result type,
 // so the command — which never previews — cannot be handed a preview.
+// `unanswered` names the fields that must answer and did not (#322), so a
+// preview reports what a real run would report beside what it would write.
 export type PreviewResult =
-  | { kind: "preview"; file: TFile; proposed: Proposed }
+  | {
+      kind: "preview";
+      file: TFile;
+      proposed: Proposed;
+      unanswered: MetadataField[];
+    }
   | NotWritten;
 
 // `| undefined`: callers forward an optional signal, and absent and undefined
@@ -195,16 +215,22 @@ export async function generateMetadataForFile(
       return { kind: "skipped", file, reason: "nothing_written" };
     }
     const updates = planUpdates(metadata, settings, frontMatter);
-    const unanswered = unansweredChoices(metadata, settings, frontMatter);
+    // Judged on the note as it is now, not the snapshot: a kind set by hand
+    // during the call means there is nothing to report.
+    const unanswered = unansweredChoices(
+      metadata,
+      settings,
+      app.metadataCache.getFileCache(file)?.frontmatter || {},
+    );
     if (opts.dryRun) {
-      if (unanswered.length > 0) {
-        const error = new UnansweredChoiceError(unanswered);
-        return { kind: "error", file, reason: error.message, error };
-      }
       const proposed: Proposed = {};
       for (const u of updates) proposed[u.field] = u.value;
-      return { kind: "preview", file, proposed };
+      return { kind: "preview", file, proposed, unanswered };
     }
+    const unansweredNote =
+      unanswered.length > 0
+        ? new UnansweredChoiceError(unanswered).message
+        : undefined;
     const outcome = await writeUpdates(
       app,
       file,
@@ -222,7 +248,9 @@ export async function generateMetadataForFile(
       return {
         kind: "error",
         file,
-        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}`,
+        // The write failure is the error the renderers act on, but an
+        // unanswered field is still news, so it rides along in the prose.
+        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}${unansweredNote ? `; ${unansweredNote}` : ""}`,
         error: new FrontmatterWriteError(fields, outcome.failures[0]?.error),
       };
     }
@@ -311,6 +339,9 @@ async function requestMetadata(
         durationMs: Date.now() - startedAt,
         errorKind: error instanceof ClaudeApiError ? error.kind : "unknown",
         errorMessage: error instanceof Error ? error.message : String(error),
+        // Set when the response arrived and failed validation: billed anyway.
+        inputTokens: usage?.inputTokens,
+        outputTokens: usage?.outputTokens,
       });
     }
     throw error;
@@ -370,10 +401,7 @@ function planUpdates(
   // on every call regardless of whether the callback mutated anything, so
   // calling it here cost an mtime bump, a vault modify event and disk I/O per
   // skipped field, per file (#185).
-  return updates.filter(
-    (u) =>
-      !(u.policy === "preserve" && !isEmptyValue(frontMatter[u.fieldName])),
-  );
+  return updates.filter((u) => willWrite(u.field, settings, frontMatter));
 }
 
 // The fields that must name a value, would have been written, and did not get
@@ -390,10 +418,7 @@ function unansweredChoices(
       fields.has(field) &&
       requiresChoice(field) &&
       metadata[field] === undefined &&
-      willWrite(
-        settings[FIELD_POLICY_KEY[field]],
-        frontMatter[settings[FIELD_NAME_KEY[field]]],
-      ),
+      willWrite(field, settings, frontMatter),
   );
 }
 

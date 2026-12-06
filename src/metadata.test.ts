@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { App } from "obsidian";
-import { UnansweredChoiceError } from "./errors";
+import { FrontmatterWriteError, UnansweredChoiceError } from "./errors";
 import { DEFAULT_SETTINGS, type MetadataConfig } from "./settings";
 
 // Mock Anthropic SDK to return controlled responses
@@ -840,7 +840,7 @@ describe("a kind the model cannot name (#322)", () => {
     }
   });
 
-  test("a dry run reports the unanswered kind instead of a preview", async () => {
+  test("a dry run previews the rest and lists kind as unanswered", async () => {
     mockCreate.mockResolvedValueOnce(
       toolUseResponse({ description: "D", title: "T", kind: "essay" }),
     );
@@ -854,9 +854,78 @@ describe("a kind the model cannot name (#322)", () => {
     );
 
     expect(writes()).toBe(0);
+    expect(result).toMatchObject({
+      kind: "preview",
+      proposed: { description: "D", title: "T" },
+      unanswered: ["kind"],
+    });
+  });
+
+  test("regenerate never replaces a kind that is off the list", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "log" }),
+    );
+    const { app, fm } = makeApp({ frontmatter: { kind: "journal" } });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ ...KIND_ON, kindPolicy: "regenerate" }),
+    );
+
+    expect(result.kind).toBe("changed");
+    expect(fm.kind).toBe("journal");
+  });
+
+  test("regenerate replaces a listed kind", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "log" }),
+    );
+    const { app, fm } = makeApp({ frontmatter: { kind: "reference" } });
+
+    await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ ...KIND_ON, kindPolicy: "regenerate" }),
+    );
+
+    expect(fm.kind).toBe("log");
+  });
+
+  test("a kind set during the call is not reported as unanswered", async () => {
+    const { app, fm } = makeApp({ snapshotCache: true });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.kind = "writing";
+      return toolUseResponse({ description: "D", title: "T", kind: "" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(KIND_ON),
+    );
+
+    expect(result.kind).toBe("changed");
+    expect(fm.kind).toBe("writing");
+  });
+
+  test("a write failure still mentions the unanswered kind", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T", kind: "essay" }),
+    );
+    const { app } = makeApp({ failWrites: 1 });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(KIND_ON),
+    );
+
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
+      expect(result.error).toBeInstanceOf(FrontmatterWriteError);
+      expect(result.reason).toContain("failed to write frontmatter");
+      expect(result.reason).toContain("no listed value for kind");
     }
   });
 
