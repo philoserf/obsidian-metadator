@@ -94,14 +94,17 @@ function skipNotice(reason: SkipReason): string {
       return "Every field is already populated — nothing to generate";
     case "cancelled":
       return "Generation cancelled";
+    case "cancelled_after_call":
+      return "Generation cancelled before anything was written. The request was still billed.";
     case "locked":
       return "Already generating metadata for this note";
     case "nothing_written":
-      // This and "unchanged" are the skips that follow a billed call, so both
-      // say so rather than sharing the quiet "nothing to do" wording.
+      // This, "unchanged" and "cancelled_after_call" are the skips that follow
+      // a billed call, so each says so rather than sharing the quiet "nothing
+      // to do" wording.
       return "The model returned nothing usable, so nothing was written. The request was still billed.";
     case "unchanged":
-      return "The model's answer is what the note already holds, so nothing was written. The request was still billed.";
+      return "Nothing needed writing, so the note is unchanged. The request was still billed.";
   }
 }
 

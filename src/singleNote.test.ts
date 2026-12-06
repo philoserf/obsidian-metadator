@@ -128,7 +128,21 @@ describe("no skip is silent (#237)", () => {
     expect(shown()[0]).toContain("billed");
   });
 
-  test("an answer the note already holds says so, not 'nothing usable' (#372)", async () => {
+  test("a cancellation after the call says it was billed (#390)", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort();
+      return toolUse({ description: "d", title: "T" });
+    });
+
+    await runCommand(makeApp({}), settings(), { signal: controller.signal });
+
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain("cancelled");
+    expect(shown()[0]).toContain("billed");
+  });
+
+  test("an answer the note already holds says the note is unchanged, not 'nothing usable' (#372, #390)", async () => {
     mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
 
     await runCommand(
@@ -137,7 +151,8 @@ describe("no skip is silent (#237)", () => {
     );
 
     expect(shown()).toHaveLength(1);
-    expect(shown()[0]).toContain("already holds");
+    expect(shown()[0]).toContain("unchanged");
+    expect(shown()[0]).not.toContain("nothing usable");
     expect(shown()[0]).toContain("billed");
   });
 
