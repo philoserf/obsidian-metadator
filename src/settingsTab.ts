@@ -315,7 +315,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
         items: [
           {
             name: "Description write policy",
-            desc: "Always regenerate: replace on every run; Preserve existing: only write when the field is empty.",
+            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty.',
             control: {
               type: "dropdown",
               key: "descriptionPolicy",
@@ -325,7 +325,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           },
           {
             name: "Title write policy",
-            desc: "Always regenerate: replace on every run; Preserve existing: only write when the field is empty. Preserve is the default because a title is often kept in sync by another plugin or relied on by a publisher.",
+            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty. "Preserve existing" is the default because a title is often kept in sync by another plugin or relied on by a publisher.',
             control: {
               type: "dropdown",
               key: "titlePolicy",
@@ -335,7 +335,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           },
           {
             name: "Eyebrow write policy",
-            desc: "Always regenerate: replace on every run; Preserve existing: only write when the field is empty. Preserve is the default because a form set by hand is a decision.",
+            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty. "Preserve existing" is the default because a form set by hand is a decision.',
             control: {
               type: "dropdown",
               key: "eyebrowPolicy",
@@ -345,7 +345,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           },
           {
             name: "Kind write policy",
-            desc: "Always regenerate: replace on every run; Preserve existing: only write when the field is empty. Preserve is the default because triage and templates set kind. To check an existing kind, switch to Always regenerate and use a dry run.",
+            desc: '"Always regenerate": replace on every run; "Preserve existing": only write when the field is empty. "Preserve existing" is the default because triage and templates set kind. To check an existing kind, switch to "Always regenerate" and use a dry run.',
             control: {
               type: "dropdown",
               key: "kindPolicy",
