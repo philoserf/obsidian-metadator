@@ -4,6 +4,7 @@ import {
   type ChoiceSettings,
   choiceValues,
   enabledFields,
+  FIELD_SCHEMA_DESCRIPTION,
   type FieldValues,
   METADATA_FIELDS,
   type MetadataConfig,
@@ -163,15 +164,6 @@ interface JsonSchemaProperty {
   enum?: string[];
 }
 
-const SCHEMA_DESCRIPTION: Record<MetadataField, string> = {
-  description:
-    "Brief summary of the article. Follow the user's description instructions.",
-  title: "Concise title for the article. Follow the user's title instructions.",
-  eyebrow:
-    "The article's form. Follow the user's eyebrow instructions; an empty string means none applies.",
-  kind: "What the note is. Follow the user's kind instructions; one value always applies.",
-};
-
 // The answer a choice field gives when none of its values applies. In the
 // enum beside the values, so "none" is a choice the model makes rather than a
 // field it leaves out, and it cannot collide with a configured value.
@@ -193,7 +185,7 @@ export function buildToolSchema(
     const values = choiceValues(settings, field);
     properties[field] = {
       type: "string",
-      description: SCHEMA_DESCRIPTION[field],
+      description: FIELD_SCHEMA_DESCRIPTION[field],
       ...(values && {
         enum: requiresChoice(field) ? [...values] : [...values, NO_CHOICE],
       }),
