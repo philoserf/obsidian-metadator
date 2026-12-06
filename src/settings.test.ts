@@ -6,6 +6,7 @@ import {
   enabledFields,
   isModelId,
   MAX_CONTENT_TOKEN_LIMIT,
+  MODEL_OPTION_LABELS,
   PROMPT_MAX_LENGTH,
 } from "./settings";
 
@@ -128,5 +129,12 @@ describe("enabledFields (#305)", () => {
     };
     expect(enabledFields(off).size).toBe(0);
     expect(anyFieldEnabled(off)).toBe(false);
+  });
+});
+
+describe("MODEL_OPTION_LABELS (#341)", () => {
+  test("offers Claude Haiku 5.5 in place of Claude Haiku 4.5", () => {
+    expect(Object.hasOwn(MODEL_OPTION_LABELS, "claude-haiku-5-5")).toBe(true);
+    expect(Object.hasOwn(MODEL_OPTION_LABELS, "claude-haiku-4-5")).toBe(false);
   });
 });
