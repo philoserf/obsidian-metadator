@@ -234,9 +234,9 @@ export const MODEL_OPTION_LABELS: Record<string, string> = {
 // imports settings. Annotating the record this way gets the same
 // exhaustiveness check while keeping that dependency pointing the right way.
 export const TRUNCATE_METHOD_LABELS: Record<TruncateMethod, string> = {
-  head_only: "Beginning Only",
-  head_tail: "Beginning + End",
-  heading: "Headings + Summaries",
+  head_only: "Beginning only",
+  head_tail: "Beginning and end",
+  heading: "Headings and summaries",
 };
 
 // One policy per field, because the fields are kept differently (#252):
@@ -247,8 +247,8 @@ export const TRUNCATE_METHOD_LABELS: Record<TruncateMethod, string> = {
 // a single idea you turn on per field. This record is the enumeration — see the note above
 // MODEL_OPTION_LABELS.
 export const WRITE_POLICY_LABELS = {
-  regenerate: "Always Regenerate",
-  preserve: "Preserve Existing",
+  regenerate: "Always regenerate",
+  preserve: "Preserve existing",
 };
 
 export type WritePolicy = keyof typeof WRITE_POLICY_LABELS;
