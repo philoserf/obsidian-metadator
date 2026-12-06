@@ -50,3 +50,17 @@ export class UnansweredChoiceError extends Error {
     this.fields = fields;
   }
 }
+
+// A run cancelled after at least one write landed, carrying the fields it
+// never reached. Without it the run reported plain success and the user never
+// heard which fields were skipped (#395). Before any write, a cancel is the
+// `cancelled_after_call` skip instead: the note is as it was.
+export class WriteCancelledError extends Error {
+  readonly fields: string[];
+
+  constructor(fields: string[]) {
+    super(`cancelled before writing ${fields.join(", ")}`);
+    this.name = "WriteCancelledError";
+    this.fields = fields;
+  }
+}

@@ -4,6 +4,7 @@ import {
   errorMessage,
   FrontmatterWriteError,
   UnansweredChoiceError,
+  WriteCancelledError,
 } from "./errors";
 import { errorFields, logError } from "./logger";
 import { generateMetadataForFile, type SkipReason } from "./metadata";
@@ -39,6 +40,13 @@ function notifyError(error: unknown): void {
     const fields = error.fields.join(", ");
     new Notice(
       `The model named no ${fields} from your list, so ${fields} was not written; any other fields were. Run it again or set it by hand.`,
+      8000,
+    );
+    return;
+  }
+  if (error instanceof WriteCancelledError) {
+    new Notice(
+      `Generation cancelled after writing some fields; ${error.fields.join(", ")} was not written. The request was still billed.`,
       8000,
     );
     return;

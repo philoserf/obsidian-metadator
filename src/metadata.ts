@@ -12,6 +12,7 @@ import {
   FrontmatterWriteError,
   isAbortError,
   UnansweredChoiceError,
+  WriteCancelledError,
 } from "./errors";
 import { acquire, release } from "./inFlight";
 import { errorFields, logDebug, logError, newRequestId } from "./logger";
@@ -128,9 +129,9 @@ export function shouldGenerate(
 // as `hasChanges === false` and the file was reported as skipped (#187).
 interface WriteOutcome {
   changed: boolean;
-  // The abort signal ended the loop with a planned write never attempted. An
-  // abort after the last write is not a stop: every field had its outcome.
-  stopped: boolean;
+  // The fields an abort kept the loop from attempting. An abort after the last
+  // write leaves this empty: every field had its outcome.
+  unreached: string[];
   failures: { field: string; error: unknown }[];
 }
 
@@ -280,9 +281,13 @@ export async function generateMetadataForFile(
     // Stopped before any write landed: some field was never reached, so the
     // outcome says nothing about the answer or the note, only that the call
     // was paid for. It outranks an unanswered field the stop kept unwritten.
-    if (!outcome.changed && outcome.stopped && outcome.failures.length === 0) {
+    const stopped = outcome.unreached.length > 0;
+    if (!outcome.changed && stopped && outcome.failures.length === 0) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
+    const cancelError = stopped
+      ? new WriteCancelledError(outcome.unreached)
+      : undefined;
     if (outcome.failures.length > 0) {
       // A write that threw is not "nothing to do": the request was made and
       // billed, and the note did not get what the user asked for. Report it as
@@ -294,8 +299,18 @@ export async function generateMetadataForFile(
         file,
         // The write failure is the error the renderers act on, but an
         // unanswered field is still news, so it rides along in the prose.
-        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}${unansweredError ? `; ${unansweredError.message}` : ""}`,
+        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}${cancelError ? `; ${cancelError.message}` : ""}${unansweredError ? `; ${unansweredError.message}` : ""}`,
         error: new FrontmatterWriteError(fields, outcome.failures[0]?.error),
+      };
+    }
+    if (cancelError) {
+      // Some fields were written and the rest never reached: not success, and
+      // it outranks an unanswered field the cancel kept unwritten (#395).
+      return {
+        kind: "error",
+        file,
+        reason: `${cancelError.message}${partial}`,
+        error: cancelError,
       };
     }
     if (unansweredError) {
@@ -531,11 +546,13 @@ async function writeUpdates(
     }
   }
 
-  for (const u of updates) {
-    if (signal?.aborted)
-      return { changed: hasChanges, stopped: true, failures };
+  for (const [i, u] of updates.entries()) {
+    if (signal?.aborted) {
+      const unreached = updates.slice(i).map((v) => v.fieldName);
+      return { changed: hasChanges, unreached, failures };
+    }
     if (await writeField(u)) hasChanges = true;
   }
 
-  return { changed: hasChanges, stopped: false, failures };
+  return { changed: hasChanges, unreached: [], failures };
 }

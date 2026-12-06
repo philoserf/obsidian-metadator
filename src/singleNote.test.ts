@@ -142,6 +142,38 @@ describe("no skip is silent (#237)", () => {
     expect(shown()[0]).toContain("billed");
   });
 
+  test("a cancel after a write names the fields left unwritten (#395)", async () => {
+    const controller = new AbortController();
+    mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
+    const app = makeApp({});
+    const fileManager = (
+      app as unknown as {
+        fileManager: {
+          processFrontMatter: (
+            f: unknown,
+            cb: (fm: Record<string, unknown>) => void,
+          ) => Promise<void>;
+        };
+      }
+    ).fileManager;
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, cb) => {
+      await original(f, cb);
+      controller.abort();
+    };
+
+    await runCommand(
+      app,
+      settings({ descriptionPolicy: "regenerate", titlePolicy: "regenerate" }),
+      { signal: controller.signal },
+    );
+
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain("cancelled");
+    expect(shown()[0]).toContain("title");
+    expect(shown()[0]).not.toContain("Unexpected");
+  });
+
   test("an answer the note already holds says the note is unchanged, not 'nothing usable' (#372, #390)", async () => {
     mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
 

@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { App } from "obsidian";
-import { FrontmatterWriteError, UnansweredChoiceError } from "./errors";
+import {
+  FrontmatterWriteError,
+  UnansweredChoiceError,
+  WriteCancelledError,
+} from "./errors";
 import { DEFAULT_SETTINGS, type MetadataConfig } from "./settings";
 
 // Mock Anthropic SDK to return controlled responses
@@ -893,6 +897,47 @@ describe("concurrent edits during the API call (#178)", () => {
     );
 
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("a cancel after the first write names the fields it never reached (#395)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { description: "", title: "" },
+      snapshotCache: true,
+    });
+    const controller = new AbortController();
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T" }),
+    );
+    const fileManager = app.fileManager as unknown as {
+      processFrontMatter: (
+        f: unknown,
+        fn: (fm: Record<string, unknown>) => void,
+      ) => Promise<void>;
+    };
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, fn) => {
+      await original(f, fn);
+      controller.abort();
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+      { signal: controller.signal },
+    );
+
+    expect(fm).toMatchObject({ description: "D", title: "" });
+    expect(result).toMatchObject({
+      kind: "error",
+      reason: expect.stringContaining("(other fields were written)"),
+    });
+    const error = (result as { error: unknown }).error;
+    expect(error).toBeInstanceOf(WriteCancelledError);
+    expect((error as WriteCancelledError).fields).toEqual(["title"]);
   });
 
   test("a valid 'none' is an answer, not nothing usable (#390)", async () => {
