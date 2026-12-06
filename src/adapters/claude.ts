@@ -382,10 +382,7 @@ export async function callClaudeForMetadata(
   const toolUse = toolUses.find((block) => block.name === TOOL_NAME);
   if (toolUse === undefined) {
     if (toolUses.length > 0) {
-      const names = toolUses
-        .map((block) => block.name)
-        .filter((n) => n !== "")
-        .join(", ");
+      const names = toolUses.map((block) => block.name).join(", ");
       throw new ClaudeApiError(
         "api",
         `Model called unexpected tool(s): ${names}`,
