@@ -134,7 +134,7 @@ describe("enabledFields (#305)", () => {
 
 describe("MODEL_OPTION_LABELS (#341)", () => {
   test("offers Claude Haiku 5.5 in place of Claude Haiku 4.5", () => {
-    expect(Object.hasOwn(MODEL_OPTION_LABELS, "claude-haiku-5-5")).toBe(true);
+    expect(MODEL_OPTION_LABELS["claude-haiku-5-5"]).toBe("Claude Haiku 5.5");
     expect(Object.hasOwn(MODEL_OPTION_LABELS, "claude-haiku-4-5")).toBe(false);
   });
 });
