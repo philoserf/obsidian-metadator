@@ -5,7 +5,7 @@ import {
   type MetadataFields,
 } from "./adapters/claude";
 import { updateFrontMatter } from "./adapters/frontmatter";
-import { getContent } from "./content/getContent";
+import { contentLimit, getContent } from "./content/getContent";
 import { isEmptyValue } from "./emptyValue";
 import { FrontmatterWriteError, isAbortError } from "./errors";
 import { acquire, release } from "./inFlight";
@@ -241,12 +241,10 @@ async function requestMetadata(
 ): Promise<{ requestId: string; metadata: MetadataFields }> {
   const requestId = newRequestId();
 
-  // truncateContent: false is a limit of "no limit", which is what -1 means to
-  // getContent — so the toggle is one argument, not two spellings of the call.
   const contentStr = await getContent(
     app,
     file,
-    settings.truncateContent ? settings.contentTokenLimit : -1,
+    contentLimit(settings),
     settings.truncateMethod,
   );
 

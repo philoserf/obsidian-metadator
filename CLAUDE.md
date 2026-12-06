@@ -14,10 +14,10 @@ This is single-user personal tooling, not a general-purpose community plugin —
 bun run build            # check + bundle (the gate; no CI) + install into the vault
 bun test src/metadata.test.ts            # one file
 bun test -t "preserve"                   # one test / describe by name pattern
-bun run compare-models   # Send the same note to the live API once per configurable model
+bun run compare-models [--models a,b] [note.md ...]   # Live API, side by side per note and model
 ```
 
-`compare-models` hits the live API and bills real tokens; it is not part of any check.
+`compare-models` hits the live API and bills real tokens; it is not part of any check. It is the quality check (#332): note paths are given at run time and never committed, since the repo is public, and each note goes through `prepareContent`, so the model sees what the plugin sends.
 
 `bun run build` ends with `deploy.ts`, which copies `main.js` and `manifest.json` to `OBSIDIAN_DEPLOY_DEST` from `.env.local` (gitignored), or does nothing when it is unset. There is no separate deploy step. Set it to the target plugin directory, e.g.:
 
