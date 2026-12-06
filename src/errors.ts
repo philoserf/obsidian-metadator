@@ -17,36 +17,53 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// A frontmatter write that threw, carrying which fields failed. Modelled the
-// way the SDK's failures already are — a class the renderers can `instanceof`
-// — because the alternative is matching on the prose in FileResult.reason,
-// which is the exact thing SkipReason exists to stop (#234). "Not a
-// ClaudeApiError, therefore a write failure" is not safe either: a cachedRead
-// that throws inside getContent lands in the same catch and would be
-// mislabelled the other way.
-export class FrontmatterWriteError extends Error {
-  readonly fields: string[];
-  override readonly cause: unknown;
-
-  constructor(fields: string[], cause: unknown) {
-    super(`failed to write frontmatter: ${fields.join(", ")}`);
-    this.name = "FrontmatterWriteError";
-    this.fields = fields;
-    this.cause = cause;
-  }
+// A billed run that did not write every field it was asked to, carrying why,
+// field by field, in the note's own key names. One carrier, because the three
+// reasons are independent and arrive together: a write can throw, a cancel
+// can then leave later fields unreached, and a choice field can come back
+// unanswered beside both. One class per reason made the result pick one, and
+// the notice dropped the rest (#395).
+//
+// Typed for the same reason the SDK's failures are — renderers branch on the
+// class and read the lists, never the prose in FileResult.reason (#234). "Not
+// a ClaudeApiError, therefore a write failure" is not safe: a cachedRead that
+// throws inside getContent lands in the same catch.
+export interface Shortfall {
+  // Writes that threw, and the first one's error.
+  failed: string[];
+  failure?: unknown;
+  // Fields a cancel kept from being attempted.
+  unreached: string[];
+  // Fields that must name a listed value (kind, #322) and did not.
+  unanswered: string[];
+  // Whether any other field was written.
+  written: boolean;
 }
 
-// A choice field that must name a value (kind, #322) and came back with none
-// or one off its list. The other fields from that billed call are written;
-// this carries which fields went unanswered, for the same reason
-// FrontmatterWriteError carries its fields: renderers branch on the type,
-// never on the prose in FileResult.reason.
-export class UnansweredChoiceError extends Error {
-  readonly fields: string[];
+export class IncompleteRunError extends Error implements Shortfall {
+  readonly failed: string[];
+  readonly failure?: unknown;
+  readonly unreached: string[];
+  readonly unanswered: string[];
+  readonly written: boolean;
 
-  constructor(fields: string[]) {
-    super(`no listed value for ${fields.join(", ")} in the model's answer`);
-    this.name = "UnansweredChoiceError";
-    this.fields = fields;
+  constructor(s: Shortfall) {
+    const parts = [
+      s.failed.length > 0 &&
+        `failed to write frontmatter: ${s.failed.join(", ")}`,
+      s.unreached.length > 0 &&
+        `cancelled before writing ${s.unreached.join(", ")}`,
+      s.unanswered.length > 0 &&
+        `no listed value for ${s.unanswered.join(", ")} in the model's answer`,
+    ].filter((p): p is string => typeof p === "string");
+    super(
+      `${parts.join("; ")}${s.written ? " (other fields were written)" : ""}`,
+    );
+    this.name = "IncompleteRunError";
+    this.failed = s.failed;
+    if ("failure" in s) this.failure = s.failure;
+    this.unreached = s.unreached;
+    this.unanswered = s.unanswered;
+    this.written = s.written;
   }
 }

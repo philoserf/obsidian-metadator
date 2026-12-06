@@ -92,6 +92,7 @@ describe("one write failure is reported once, and named (#239)", () => {
     expect(message).not.toContain("Unexpected error");
     expect(message).toContain("frontmatter");
     expect(message).toContain("vault is read-only");
+    expect(message).toContain("billed");
   });
 });
 
@@ -140,6 +141,85 @@ describe("no skip is silent (#237)", () => {
     expect(shown()).toHaveLength(1);
     expect(shown()[0]).toContain("cancelled");
     expect(shown()[0]).toContain("billed");
+  });
+
+  // Writes through the app's processFrontMatter, then aborts; the first
+  // write throws when `failFirst` is set (#395).
+  function abortAfterFirstWrite(app: unknown, failFirst = false) {
+    const controller = new AbortController();
+    const fileManager = (
+      app as {
+        fileManager: {
+          processFrontMatter: (
+            f: unknown,
+            cb: (fm: Record<string, unknown>) => void,
+          ) => Promise<void>;
+        };
+      }
+    ).fileManager;
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, cb) => {
+      controller.abort();
+      if (failFirst) throw new Error("vault is read-only.");
+      await original(f, cb);
+    };
+    return controller.signal;
+  }
+
+  test("a cancel after a write names the fields left unwritten (#395)", async () => {
+    mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
+    const app = makeApp({});
+    const signal = abortAfterFirstWrite(app);
+
+    await runCommand(
+      app,
+      settings({ descriptionPolicy: "regenerate", titlePolicy: "regenerate" }),
+      { signal },
+    );
+
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain("ancelled");
+    expect(shown()[0]).toContain("title");
+    expect(shown()[0]).not.toContain("Unexpected");
+  });
+
+  test("a cancel after a write still names an unanswered kind (#395)", async () => {
+    mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
+    const app = makeApp({});
+    const signal = abortAfterFirstWrite(app);
+
+    await runCommand(
+      app,
+      settings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+        enableKind: true,
+      }),
+      { signal },
+    );
+
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain("title");
+    expect(shown()[0]).toContain("named no kind");
+  });
+
+  test("a failed write then a cancel names both the failure and the fields never reached (#395)", async () => {
+    mockCreate.mockResolvedValueOnce(toolUse({ description: "d", title: "T" }));
+    const app = makeApp({});
+    const signal = abortAfterFirstWrite(app, true);
+
+    await runCommand(
+      app,
+      settings({ descriptionPolicy: "regenerate", titlePolicy: "regenerate" }),
+      { signal },
+    );
+
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain("Could not write description");
+    expect(shown()[0]).toContain("read-only.");
+    expect(shown()[0]).not.toContain("..");
+    expect(shown()[0]).toContain("billed");
+    expect(shown()[0]).toContain("ancelled before title");
   });
 
   test("an answer the note already holds says the note is unchanged, not 'nothing usable' (#372, #390)", async () => {

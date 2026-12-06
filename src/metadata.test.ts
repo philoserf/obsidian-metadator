@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { App } from "obsidian";
-import { FrontmatterWriteError, UnansweredChoiceError } from "./errors";
+import { IncompleteRunError } from "./errors";
 import { DEFAULT_SETTINGS, type MetadataConfig } from "./settings";
 
 // Mock Anthropic SDK to return controlled responses
@@ -836,7 +836,7 @@ describe("concurrent edits during the API call (#178)", () => {
     });
   });
 
-  test("a cancellation outranks an unanswered kind it kept from being written (#390)", async () => {
+  test("a cancel before any write still reports an unanswered kind beside it (#390, #395)", async () => {
     const { app } = makeApp({
       frontmatter: { title: "", kind: "" },
       snapshotCache: true,
@@ -860,8 +860,8 @@ describe("concurrent edits during the API call (#178)", () => {
     );
 
     expect(result).toMatchObject({
-      kind: "skipped",
-      reason: "cancelled_after_call",
+      kind: "error",
+      error: { unreached: ["title"], unanswered: ["kind"], written: false },
     });
   });
 
@@ -893,6 +893,52 @@ describe("concurrent edits during the API call (#178)", () => {
     );
 
     expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("a cancel after the first write names the fields it never reached (#395)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { description: "", title: "" },
+      snapshotCache: true,
+    });
+    const controller = new AbortController();
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "D", title: "T" }),
+    );
+    const fileManager = app.fileManager as unknown as {
+      processFrontMatter: (
+        f: unknown,
+        fn: (fm: Record<string, unknown>) => void,
+      ) => Promise<void>;
+    };
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, fn) => {
+      await original(f, fn);
+      controller.abort();
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "regenerate",
+      }),
+      { signal: controller.signal },
+    );
+
+    expect(fm).toMatchObject({ description: "D", title: "" });
+    expect(result).toMatchObject({
+      kind: "error",
+      reason: expect.stringContaining("(other fields were written)"),
+    });
+    const error = (result as { error: unknown }).error;
+    expect(error).toBeInstanceOf(IncompleteRunError);
+    expect(error).toMatchObject({
+      failed: [],
+      unreached: ["title"],
+      unanswered: [],
+      written: true,
+    });
   });
 
   test("a valid 'none' is an answer, not nothing usable (#390)", async () => {
@@ -1325,8 +1371,11 @@ describe("a kind the model cannot name (#322)", () => {
     expect(fm.kind).toBeUndefined();
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
-      expect((result.error as UnansweredChoiceError).fields).toEqual(["kind"]);
+      expect(result.error).toBeInstanceOf(IncompleteRunError);
+      expect(result.error).toMatchObject({
+        unanswered: ["kind"],
+        written: true,
+      });
       expect(result.reason).toContain("other fields were written");
     }
   });
@@ -1380,7 +1429,11 @@ describe("a kind the model cannot name (#322)", () => {
     expect(writes()).toBe(0);
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
+      expect(result.error).toBeInstanceOf(IncompleteRunError);
+      expect(result.error).toMatchObject({
+        unanswered: ["kind"],
+        written: false,
+      });
       expect(result.reason).not.toContain("other fields were written");
     }
   });
@@ -1468,7 +1521,8 @@ describe("a kind the model cannot name (#322)", () => {
 
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.error).toBeInstanceOf(FrontmatterWriteError);
+      expect(result.error).toBeInstanceOf(IncompleteRunError);
+      expect(result.error).toMatchObject({ unanswered: ["kind"] });
       expect(result.reason).toContain("failed to write frontmatter");
       expect(result.reason).toContain("no listed value for kind");
     }

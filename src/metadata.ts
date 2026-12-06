@@ -7,12 +7,7 @@ import {
 import { updateFrontMatter } from "./adapters/frontmatter";
 import { contentLimit, getContent } from "./content/getContent";
 import { isEmptyValue } from "./emptyValue";
-import {
-  errorMessage,
-  FrontmatterWriteError,
-  isAbortError,
-  UnansweredChoiceError,
-} from "./errors";
+import { errorMessage, IncompleteRunError, isAbortError } from "./errors";
 import { acquire, release } from "./inFlight";
 import { errorFields, logDebug, logError, newRequestId } from "./logger";
 import { buildPrompt } from "./prompt";
@@ -128,9 +123,9 @@ export function shouldGenerate(
 // as `hasChanges === false` and the file was reported as skipped (#187).
 interface WriteOutcome {
   changed: boolean;
-  // The abort signal ended the loop with a planned write never attempted. An
-  // abort after the last write is not a stop: every field had its outcome.
-  stopped: boolean;
+  // The fields an abort kept the loop from attempting. An abort after the last
+  // write leaves this empty: every field had its outcome.
+  unreached: string[];
   failures: { field: string; error: unknown }[];
 }
 
@@ -274,39 +269,35 @@ export async function generateMetadataForFile(
       requestId,
       opts.signal,
     );
-    const partial = outcome.changed ? " (other fields were written)" : "";
-    const unansweredError =
-      unanswered.length > 0 ? new UnansweredChoiceError(unanswered) : undefined;
-    // Stopped before any write landed: some field was never reached, so the
-    // outcome says nothing about the answer or the note, only that the call
-    // was paid for. It outranks an unanswered field the stop kept unwritten.
-    if (!outcome.changed && outcome.stopped && outcome.failures.length === 0) {
+    // Stopped before any write landed, with nothing else to report: the note
+    // is as it was, and only the billed call is news. An unanswered field is
+    // never in `updates`, so a cancel cannot be why it went unwritten; it is
+    // reported beside the cancel, below (#395).
+    if (
+      !outcome.changed &&
+      outcome.unreached.length > 0 &&
+      outcome.failures.length === 0 &&
+      unanswered.length === 0
+    ) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
-    if (outcome.failures.length > 0) {
-      // A write that threw is not "nothing to do": the request was made and
-      // billed, and the note did not get what the user asked for. Report it as
-      // an error so the single-note flow shows a notice and the CLI reports
-      // `error`; both treat "skipped" as unremarkable.
-      const fields = outcome.failures.map((f) => f.field);
-      return {
-        kind: "error",
-        file,
-        // The write failure is the error the renderers act on, but an
-        // unanswered field is still news, so it rides along in the prose.
-        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}${unansweredError ? `; ${unansweredError.message}` : ""}`,
-        error: new FrontmatterWriteError(fields, outcome.failures[0]?.error),
-      };
-    }
-    if (unansweredError) {
-      // Not nothing_written: the call was billed for a field the note needed,
-      // and the user should hear that it did not arrive.
-      return {
-        kind: "error",
-        file,
-        reason: `${unansweredError.message}${partial}`,
-        error: unansweredError,
-      };
+    // Anything else short of every field is an error, not "nothing to do":
+    // the request was billed and the note did not get all the user asked for,
+    // so the single-note flow shows a notice and the CLI reports `error`.
+    // Every reason goes in one carrier, so none hides another (#395).
+    if (
+      outcome.failures.length > 0 ||
+      outcome.unreached.length > 0 ||
+      unanswered.length > 0
+    ) {
+      const error = new IncompleteRunError({
+        failed: outcome.failures.map((f) => f.field),
+        ...(outcome.failures[0] && { failure: outcome.failures[0].error }),
+        unreached: outcome.unreached,
+        unanswered: unanswered.map((f) => settings[FIELDS[f].nameKey]),
+        written: outcome.changed,
+      });
+      return { kind: "error", file, reason: error.message, error };
     }
     if (outcome.changed) return { kind: "changed", file };
     // Every field was reached and none written. Each ended kept (passed over
@@ -531,11 +522,13 @@ async function writeUpdates(
     }
   }
 
-  for (const u of updates) {
-    if (signal?.aborted)
-      return { changed: hasChanges, stopped: true, failures };
+  for (const [i, u] of updates.entries()) {
+    if (signal?.aborted) {
+      const unreached = updates.slice(i).map((v) => v.fieldName);
+      return { changed: hasChanges, unreached, failures };
+    }
     if (await writeField(u)) hasChanges = true;
   }
 
-  return { changed: hasChanges, stopped: false, failures };
+  return { changed: hasChanges, unreached: [], failures };
 }
