@@ -1,4 +1,5 @@
 import type { App, TFile } from "obsidian";
+import type { MetadataToolSettings } from "../settings";
 import { stripFrontMatter } from "./frontmatter";
 import { tokenize } from "./tokens";
 import {
@@ -7,6 +8,15 @@ import {
   truncateHeadOnly,
   truncateHeadTail,
 } from "./truncate";
+
+// truncateContent: false is a limit of "no limit", which is what -1 means to
+// prepareContent, so the toggle is one argument, not two spellings of the call.
+// Shared by the plugin and scripts/compare-models.ts.
+export function contentLimit(
+  settings: Pick<MetadataToolSettings, "truncateContent" | "contentTokenLimit">,
+): number {
+  return settings.truncateContent ? settings.contentTokenLimit : -1;
+}
 
 export async function getContent(
   app: App,

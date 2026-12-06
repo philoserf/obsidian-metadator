@@ -9,13 +9,15 @@
 // repo is public. With no paths, a built-in sample note is used. --models
 // takes any model IDs, so one can be measured before the plugin offers it;
 // the default is every model in the settings dropdown. Each note goes through
-// prepareContent, so the model sees what the plugin would send: frontmatter
-// stripped, body truncated by the default settings.
+// prepareContent and contentLimit and is wrapped in a per-request tag, so the
+// model sees what the plugin would send under the default settings, an empty
+// body included.
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { ClaudeApiError, callClaudeForMetadata } from "../src/adapters/claude";
-import { prepareContent } from "../src/content/getContent";
+import { contentLimit, prepareContent } from "../src/content/getContent";
+import { newRequestId } from "../src/logger";
 import { buildPrompt } from "../src/prompt";
 import {
   DEFAULT_SETTINGS,
@@ -64,16 +66,32 @@ async function main() {
     options: { models: { type: "string" } },
     allowPositionals: true,
   });
-  const models = values.models
-    ? values.models
-        .split(",")
-        .map((m) => m.trim())
-        .filter((m) => m.length > 0)
-    : Object.keys(MODEL_OPTION_LABELS);
-  const notes: Note[] =
-    positionals.length > 0
-      ? positionals.map((p) => ({ label: p, raw: readFileSync(p, "utf-8") }))
-      : [{ label: "the built-in sample note", raw: SAMPLE_CONTENT }];
+  const models =
+    values.models === undefined
+      ? Object.keys(MODEL_OPTION_LABELS)
+      : values.models
+          .split(",")
+          .map((m) => m.trim())
+          .filter((m) => m.length > 0);
+  if (models.length === 0) {
+    console.error("--models names no model");
+    process.exit(1);
+  }
+
+  // Every path is read before the first billed call, so a typo costs nothing.
+  const notes: Note[] = [];
+  for (const p of positionals) {
+    try {
+      notes.push({ label: p, raw: readFileSync(p, "utf-8") });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`cannot read ${p}: ${message}`);
+      process.exit(1);
+    }
+  }
+  if (notes.length === 0) {
+    notes.push({ label: "the built-in sample note", raw: SAMPLE_CONTENT });
+  }
 
   console.log(
     `Comparing ${models.length} models on ${notes.length} note(s): ${models.join(", ")}\n`,
@@ -88,13 +106,9 @@ async function main() {
     console.log(`# ${note.label}`);
     const content = prepareContent(
       note.raw,
-      DEFAULT_SETTINGS.contentTokenLimit,
+      contentLimit(DEFAULT_SETTINGS),
       DEFAULT_SETTINGS.truncateMethod,
     );
-    if (content.length === 0) {
-      console.log("  (empty after stripping frontmatter; skipped)\n");
-      continue;
-    }
 
     for (const model of models) {
       const settings = {
@@ -102,7 +116,11 @@ async function main() {
         anthropicApiKey: apiKey,
         anthropicModel: model,
       };
-      const { system, userMessage } = buildPrompt(content, settings);
+      const { system, userMessage } = buildPrompt(
+        content,
+        settings,
+        `article-${newRequestId()}`,
+      );
       const fields = enabledFields(settings);
 
       console.log(`## ${model}`);

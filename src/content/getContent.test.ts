@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { App, TFile } from "obsidian";
-import { getContent, prepareContent } from "./getContent";
+import { contentLimit, getContent, prepareContent } from "./getContent";
 
 describe("getContent", () => {
   function makeVaultApp(content: string) {
@@ -63,5 +63,21 @@ describe("prepareContent", () => {
   test("strips frontmatter, then truncates the body to the limit", () => {
     const raw = "---\nkind: reference\n---\none two three four five six";
     expect(prepareContent(raw, 3, "head_only")).toBe("one two three...");
+  });
+});
+
+// The one place truncateContent becomes a limit, shared by the plugin and
+// scripts/compare-models.ts so the two cannot send different text.
+describe("contentLimit", () => {
+  test("is the configured limit when truncation is on", () => {
+    expect(contentLimit({ truncateContent: true, contentTokenLimit: 42 })).toBe(
+      42,
+    );
+  });
+
+  test("is no limit when truncation is off", () => {
+    expect(
+      contentLimit({ truncateContent: false, contentTokenLimit: 42 }),
+    ).toBeLessThanOrEqual(0);
   });
 });
