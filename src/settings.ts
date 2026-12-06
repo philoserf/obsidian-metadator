@@ -69,19 +69,10 @@ export type MetadataConfig = MetadataToolSettings & { anthropicApiKey: string };
 const MODEL_ID_PATTERN = /^claude-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MODEL_ID_MAX_LENGTH = 100;
 
-// The generated fields, in prompt order. Two kinds: a free-text field takes
-// whatever string the model writes; a choice field (one with an entry in
-// CHOICE_VALUES_KEY) takes one of a configured list, and where
-// CHOICE_ALLOWS_NONE says so, nothing at all when none applies (#308, #322).
-// Every layer walks this list and the key maps below, so
-// a field is added by declaring it here, not by editing each layer.
+// The generated fields, in prompt order. Every layer walks this list and reads
+// each field's facts from its descriptor in FIELDS, so a field is added by
+// declaring it there, not by editing each layer.
 export type MetadataField = "description" | "title" | "eyebrow" | "kind";
-export const METADATA_FIELDS: readonly MetadataField[] = [
-  "description",
-  "title",
-  "eyebrow",
-  "kind",
-];
 
 // Values keyed by field ("title", "eyebrow"), not by the configured
 // frontmatter name. Partial: a field left out has no value in this record.
@@ -90,62 +81,135 @@ export const METADATA_FIELDS: readonly MetadataField[] = [
 // be a list or a number. One name for all three (#361).
 export type FieldValues<T = string> = Partial<Record<MetadataField, T>>;
 
-export const FIELD_LABEL = {
-  description: "Description",
-  title: "Title",
-  eyebrow: "Eyebrow",
-  kind: "Kind",
-} as const satisfies Record<MetadataField, string>;
+// The settings keys whose values have type T, so a descriptor cannot point a
+// field's toggle at a string or its values at a single string. The name and
+// prompt keys are narrowed by spelling too, since every string setting
+// (policy, model, key secret) would otherwise satisfy them.
+type SettingsKey<T> = {
+  [K in keyof MetadataToolSettings]: MetadataToolSettings[K] extends T
+    ? K
+    : never;
+}[keyof MetadataToolSettings];
 
-// Each field's settings keys, so code that walks the fields names them once.
-export const FIELD_NAME_KEY = {
-  description: "descriptionFieldName",
-  title: "titleFieldName",
-  eyebrow: "eyebrowFieldName",
-  kind: "kindFieldName",
-} as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
+// Everything about one field (#354). Two kinds: a free-text field takes
+// whatever string the model writes; a choice field (one with `choice`) takes
+// one of a configured list, and where `allowsNone` says so, nothing at all
+// when none applies (#308, #322).
+export interface FieldDescriptor {
+  label: string;
+  nameKey: Extract<SettingsKey<string>, `${string}FieldName`>;
+  enableKey: SettingsKey<boolean>;
+  policyKey: SettingsKey<WritePolicy>;
+  promptKey: Extract<SettingsKey<string>, `${string}Prompt`>;
+  // What the tool schema tells the model the property is.
+  schemaDescription: string;
+  choice?: {
+    valuesKey: SettingsKey<string[]>;
+    // Whether "none" is an answer. Most notes have no eyebrow, so none is the
+    // usual answer there; every note has a kind, so none is wrong and the
+    // field is not offered it (#322). A declaration, not a setting: which
+    // fields admit none is a fact about the field, not a preference.
+    allowsNone: boolean;
+  };
+}
 
-export const FIELD_ENABLE_KEY = {
-  description: "enableDescription",
-  title: "enableTitle",
-  eyebrow: "enableEyebrow",
-  kind: "enableKind",
-} as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
+export const FIELDS = {
+  description: {
+    label: "Description",
+    nameKey: "descriptionFieldName",
+    enableKey: "enableDescription",
+    policyKey: "descriptionPolicy",
+    promptKey: "descriptionPrompt",
+    schemaDescription:
+      "Brief summary of the article. Follow the user's description instructions.",
+  },
+  title: {
+    label: "Title",
+    nameKey: "titleFieldName",
+    enableKey: "enableTitle",
+    policyKey: "titlePolicy",
+    promptKey: "titlePrompt",
+    schemaDescription:
+      "Concise title for the article. Follow the user's title instructions.",
+  },
+  eyebrow: {
+    label: "Eyebrow",
+    nameKey: "eyebrowFieldName",
+    enableKey: "enableEyebrow",
+    policyKey: "eyebrowPolicy",
+    promptKey: "eyebrowPrompt",
+    schemaDescription:
+      "The article's form. Follow the user's eyebrow instructions; an empty string means none applies.",
+    choice: { valuesKey: "eyebrowValues", allowsNone: true },
+  },
+  kind: {
+    label: "Kind",
+    nameKey: "kindFieldName",
+    enableKey: "enableKind",
+    policyKey: "kindPolicy",
+    promptKey: "kindPrompt",
+    schemaDescription:
+      "What the note is. Follow the user's kind instructions; one value always applies.",
+    choice: { valuesKey: "kindValues", allowsNone: false },
+  },
+} as const satisfies Record<MetadataField, FieldDescriptor>;
 
-export const FIELD_POLICY_KEY = {
-  description: "descriptionPolicy",
-  title: "titlePolicy",
-  eyebrow: "eyebrowPolicy",
-  kind: "kindPolicy",
-} as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
+// In prompt order: the order FIELDS declares them. Built from FIELDS so it
+// cannot leave a field out; `satisfies` above keeps FIELDS and MetadataField
+// in step both ways.
+export const METADATA_FIELDS = Object.keys(FIELDS) as readonly MetadataField[];
 
-export const FIELD_PROMPT_KEY = {
-  description: "descriptionPrompt",
-  title: "titlePrompt",
-  eyebrow: "eyebrowPrompt",
-  kind: "kindPrompt",
-} as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
+type Fields = typeof FIELDS;
+type RequiredFacet = Exclude<keyof FieldDescriptor, "choice">;
+type FieldMap<K extends RequiredFacet> = {
+  readonly [F in MetadataField]: Fields[F][K];
+};
+
+// One facet of every descriptor, keyed by field. The cast is the one place
+// Object.fromEntries' loose type is narrowed back to what the loop builds.
+function fieldMap<K extends RequiredFacet>(facet: K): FieldMap<K> {
+  return Object.fromEntries(
+    METADATA_FIELDS.map((f) => [f, FIELDS[f][facet]]),
+  ) as FieldMap<K>;
+}
+
+export const FIELD_LABEL = fieldMap("label");
+export const FIELD_NAME_KEY = fieldMap("nameKey");
+export const FIELD_ENABLE_KEY = fieldMap("enableKey");
+export const FIELD_POLICY_KEY = fieldMap("policyKey");
+export const FIELD_PROMPT_KEY = fieldMap("promptKey");
+export const FIELD_SCHEMA_DESCRIPTION = fieldMap("schemaDescription");
+
+// The fields that declare a choice part.
+export type ChoiceField = {
+  [F in MetadataField]: Fields[F] extends { choice: object } ? F : never;
+}[MetadataField];
+
+type ChoiceFacet<
+  F extends ChoiceField,
+  K extends "valuesKey" | "allowsNone",
+> = Fields[F] extends { choice: Record<K, infer V> } ? V : never;
+
+function choiceMap<K extends "valuesKey" | "allowsNone">(
+  facet: K,
+): { readonly [F in ChoiceField]: ChoiceFacet<F, K> } {
+  const out: Partial<Record<MetadataField, unknown>> = {};
+  for (const f of METADATA_FIELDS) {
+    // Widened to the interface, where `choice` is optional on every field.
+    const descriptor: FieldDescriptor = FIELDS[f];
+    if (descriptor.choice) out[f] = descriptor.choice[facet];
+  }
+  return out as { readonly [F in ChoiceField]: ChoiceFacet<F, K> };
+}
 
 // The choice fields and where each keeps its allowed values. A field absent
 // here is free text.
-export const CHOICE_VALUES_KEY = {
-  eyebrow: "eyebrowValues",
-  kind: "kindValues",
-} as const satisfies Partial<Record<MetadataField, keyof MetadataToolSettings>>;
+export const CHOICE_VALUES_KEY = choiceMap("valuesKey");
+export const CHOICE_ALLOWS_NONE = choiceMap("allowsNone");
 
-export type ChoiceField = keyof typeof CHOICE_VALUES_KEY;
 export type ChoiceValuesKey = (typeof CHOICE_VALUES_KEY)[ChoiceField];
 // The settings a choice field reads its values from.
 export type ChoiceSettings = Pick<MetadataToolSettings, ChoiceValuesKey>;
-
-// Whether a choice field may answer "none". Most notes have no eyebrow, so
-// none is the usual answer there; every note has a kind, so none is wrong and
-// the field is not offered it (#322). A declaration, not a setting: which
-// fields admit none is a fact about the field, not a preference.
-export const CHOICE_ALLOWS_NONE = {
-  eyebrow: true,
-  kind: false,
-} as const satisfies Record<ChoiceField, boolean>;
 
 function isChoiceField(field: MetadataField): field is ChoiceField {
   return Object.hasOwn(CHOICE_VALUES_KEY, field);
@@ -172,7 +236,7 @@ export function choiceValues(
 
 type FieldToggles = Pick<
   MetadataToolSettings,
-  "enableDescription" | "enableTitle" | "enableEyebrow" | "enableKind"
+  (typeof FIELD_ENABLE_KEY)[MetadataField]
 >;
 
 // The one answer to "which fields does a run generate?". The command, the CLI
@@ -199,13 +263,7 @@ export const NO_FIELDS_ENABLED_MESSAGE =
 // Shared so the load-time and edit-time rules cannot drift apart, the same
 // reason isEmptyValue lives on its own.
 export function areFieldNamesDistinct(
-  names: Pick<
-    MetadataToolSettings,
-    | "descriptionFieldName"
-    | "titleFieldName"
-    | "eyebrowFieldName"
-    | "kindFieldName"
-  > &
+  names: Pick<MetadataToolSettings, (typeof FIELD_NAME_KEY)[MetadataField]> &
     FieldToggles,
 ): boolean {
   // Only the names actually in use. A disabled field's name is inert —
