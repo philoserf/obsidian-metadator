@@ -304,7 +304,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
           },
           {
             name: "Debug logging",
-            desc: "Log prompts and responses to the developer console (View → Toggle Developer Tools).",
+            desc: "Log each API request's timing, sizes, token counts and failure to the developer console under [Metadator] (View → Toggle Developer Tools). Prompts and responses are not logged.",
             control: { type: "toggle", key: "debugLogging" },
           },
         ],
