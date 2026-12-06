@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { DEFAULT_SETTINGS, type MetadataField } from "../settings";
+import type { Effort } from "./claude";
 
 // Mock error classes matching the Anthropic SDK shape
 class MockAuthenticationError extends Error {
@@ -74,6 +75,12 @@ const settings = {
 beforeEach(() => {
   resetClientCache();
 });
+
+// The request body of the last messages.create call.
+function lastRequest(): Record<string, unknown> {
+  const call = mockCreate.mock.calls.at(-1);
+  return (call as unknown[])[0] as Record<string, unknown>;
+}
 
 function toolUseResponse(input: Record<string, unknown>) {
   return {
@@ -377,12 +384,7 @@ describe("callClaudeForMetadata", () => {
 });
 
 describe("effort override (#342)", () => {
-  function lastRequest(): Record<string, unknown> {
-    const call = mockCreate.mock.calls.at(-1);
-    return (call as unknown[])[0] as Record<string, unknown>;
-  }
-
-  async function send(model: string, effort?: "low" | "high" | "max") {
+  async function send(model: string, effort?: Effort) {
     mockCreate.mockResolvedValueOnce(
       toolUseResponse({ description: "d", title: "t" }),
     );
@@ -407,11 +409,15 @@ describe("effort override (#342)", () => {
     });
   });
 
-  test("changes nothing else in the request", async () => {
-    const base = await send("claude-sonnet-5");
-    const { output_config: _, ...rest } = await send("claude-sonnet-5", "high");
-    expect(rest).toEqual(base);
-  });
+  test.each(["claude-sonnet-5", "claude-fable-5-1"])(
+    "changes nothing but the effort on %s",
+    async (model) => {
+      const { output_config: _, ...base } = await send(model);
+      const { output_config, ...rest } = await send(model, "max");
+      expect(output_config).toEqual({ effort: "max" });
+      expect(rest).toEqual(base);
+    },
+  );
 
   test("effortFor answers what a call sends", () => {
     expect(effortFor("claude-sonnet-5")).toBeUndefined();
@@ -431,11 +437,6 @@ describe("effort override (#342)", () => {
 });
 
 describe("tool_choice by model family", () => {
-  function lastRequest(): Record<string, unknown> {
-    const call = mockCreate.mock.calls.at(-1);
-    return (call as unknown[])[0] as Record<string, unknown>;
-  }
-
   test("forces the metadata tool on models that support it", async () => {
     mockCreate.mockResolvedValueOnce(
       toolUseResponse({ description: "d", title: "t" }),

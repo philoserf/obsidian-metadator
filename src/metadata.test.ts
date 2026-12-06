@@ -143,6 +143,27 @@ describe("generateMetadata integration", () => {
     expect(fm.title).toBe("Test Title");
   });
 
+  // The effort override is for compare-models only. The plugin's one call
+  // site must send each family's own effort, with debug logging on too, where
+  // the call options are spread (#342).
+  test.each([
+    ["claude-sonnet-5", undefined],
+    ["claude-fable-5-1", { effort: "low" }],
+  ])("sends %s its family's own effort", async (model, expected) => {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "d", title: "t" }),
+    );
+    const { app } = makeApp({});
+    await generateMetadata(
+      app,
+      makeSettings({ anthropicModel: model, debugLogging: true }),
+    );
+
+    const req = mockCreate.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(req.output_config).toEqual(expected);
+    expect("output_config" in req).toBe(expected !== undefined);
+  });
+
   test("skips when no file is open", async () => {
     const { app } = makeApp({ file: null });
     const settings = makeSettings();

@@ -30,6 +30,7 @@ import { parseArgs } from "node:util";
 import {
   ClaudeApiError,
   callClaudeForMetadata,
+  EFFORT_LEVELS,
   effortFor,
   isEffort,
 } from "../src/adapters/claude";
@@ -176,7 +177,7 @@ async function main() {
   if (models.length === 0) fail("--models names no model");
   const effort = values.effort;
   if (effort !== undefined && !isEffort(effort)) {
-    fail(`--effort: ${effort} is not low, medium, high, xhigh or max`);
+    fail(`--effort: ${effort} is not one of ${EFFORT_LEVELS.join(", ")}`);
   }
 
   let base = loadSettings(values.settings);

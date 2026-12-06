@@ -28,24 +28,21 @@ const TOOL_CALL_INSTRUCTION = `Respond only by calling the ${TOOL_NAME} tool. Do
 // The SDK's own union, so the levels cannot drift from what the API accepts.
 export type Effort = NonNullable<Anthropic.Messages.OutputConfig["effort"]>;
 
-// The same levels at run time, for checking a value from outside (#342). The
-// Exclude below fails to compile if the SDK gains a level this list lacks.
-const EFFORT_LEVELS = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const satisfies readonly Effort[];
-const _everyEffortListed: Exclude<
-  Effort,
-  (typeof EFFORT_LEVELS)[number]
-> extends never
-  ? true
-  : never = true;
+// The same levels at run time, for checking a value from outside (#342).
+// Keyed by Effort, so the compiler names a level the SDK adds and this lacks,
+// and rejects one it lists that the SDK does not have.
+const EFFORT_LEVEL_SET: Record<Effort, true> = {
+  low: true,
+  medium: true,
+  high: true,
+  xhigh: true,
+  max: true,
+};
+
+export const EFFORT_LEVELS = Object.keys(EFFORT_LEVEL_SET) as Effort[];
 
 export function isEffort(value: string): value is Effort {
-  return (EFFORT_LEVELS as readonly string[]).includes(value);
+  return Object.hasOwn(EFFORT_LEVEL_SET, value);
 }
 
 // What the request sends for a family of models, declared in one place so a
