@@ -4,6 +4,7 @@ import {
   type ChoiceSettings,
   choiceValues,
   enabledFields,
+  type FieldValues,
   METADATA_FIELDS,
   type MetadataConfig,
   type MetadataField,
@@ -138,12 +139,6 @@ export class ClaudeApiError extends Error {
   }
 }
 
-// A free-text field is present exactly when it was enabled for the request: a
-// disabled field is neither declared in the tool schema nor read from the
-// response. A choice field may also be absent when enabled — the model chose
-// none, or answered off the list — and absent means "write nothing" (#308).
-export type MetadataFields = Partial<Record<MetadataField, string>>;
-
 // `| undefined`: callers forward an optional signal, and absent and undefined
 // both mean "not cancellable".
 export interface CallClaudeOptions {
@@ -242,17 +237,21 @@ function classifyError(error: unknown): ClaudeApiError {
   return new ClaudeApiError("unknown", message);
 }
 
-// Exported for tests.
+// The model's answer as FieldValues. A free-text field is present exactly when
+// it was enabled for the request: a disabled field is neither declared in the
+// tool schema nor read from the response. A choice field may also be absent
+// when enabled — the model chose none, or answered off the list — and absent
+// means "write nothing" (#308). Exported for tests.
 export function validateMetadataInput(
   input: unknown,
   fields: ReadonlySet<MetadataField>,
   settings: ChoiceSettings,
-): MetadataFields {
+): FieldValues {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new ClaudeApiError("api", "Tool input was not an object");
   }
   const obj = input as Record<string, unknown>;
-  const out: MetadataFields = {};
+  const out: FieldValues = {};
   for (const field of METADATA_FIELDS) {
     if (!fields.has(field)) continue;
     const value = obj[field];
@@ -320,7 +319,7 @@ export async function callClaudeForMetadata(
   userMessage: string,
   settings: MetadataConfig,
   options: CallClaudeOptions = {},
-): Promise<MetadataFields> {
+): Promise<FieldValues> {
   const anthropic = getClient(settings.anthropicApiKey);
 
   const fields = enabledFields(settings);

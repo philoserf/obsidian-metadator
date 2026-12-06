@@ -2,7 +2,6 @@ import type { App, TFile } from "obsidian";
 import {
   ClaudeApiError,
   callClaudeForMetadata,
-  type MetadataFields,
   type TokenUsage,
 } from "./adapters/claude";
 import { updateFrontMatter } from "./adapters/frontmatter";
@@ -21,6 +20,7 @@ import {
   enabledFields,
   FIELD_NAME_KEY,
   FIELD_POLICY_KEY,
+  type FieldValues,
   METADATA_FIELDS,
   type MetadataConfig,
   type MetadataField,
@@ -129,20 +129,17 @@ type NotWritten =
 
 export type FileResult = { kind: "changed"; file: TFile } | NotWritten;
 
-// The values a run would write, keyed by field ("title", "eyebrow"), not
-// by the configured frontmatter name. A field left out would not be written:
-// disabled, preserved and already populated, or blank in the model's answer.
-export type Proposed = Partial<Record<MetadataField, string>>;
-
 // A dry run makes the same billed call and writes nothing. Its own result type,
 // so the command — which never previews — cannot be handed a preview.
-// `unanswered` names the fields that must answer and did not (#322), so a
+// `proposed` holds the values a run would write; a field left out would not be
+// written: disabled, preserved and already populated, or blank in the model's
+// answer. `unanswered` names the fields that must answer and did not (#322), so a
 // preview reports what a real run would report beside what it would write.
 export type PreviewResult =
   | {
       kind: "preview";
       file: TFile;
-      proposed: Proposed;
+      proposed: FieldValues;
       unanswered: MetadataField[];
     }
   | NotWritten;
@@ -226,7 +223,7 @@ export async function generateMetadataForFile(
       app.metadataCache.getFileCache(file)?.frontmatter || {},
     );
     if (opts.dryRun) {
-      const proposed: Proposed = {};
+      const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
       return { kind: "preview", file, proposed, unanswered };
     }
@@ -292,7 +289,7 @@ async function requestMetadata(
   file: TFile,
   settings: MetadataConfig,
   signal?: AbortSignal,
-): Promise<{ requestId: string; metadata: MetadataFields }> {
+): Promise<{ requestId: string; metadata: FieldValues }> {
   const requestId = newRequestId();
 
   const contentStr = await getContent(
@@ -320,7 +317,7 @@ async function requestMetadata(
   }
 
   const startedAt = Date.now();
-  let metadata: MetadataFields;
+  let metadata: FieldValues;
   let usage: TokenUsage | undefined;
   try {
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
@@ -368,7 +365,7 @@ async function requestMetadata(
 // Each field carries its own policy, so the write method is decided per field
 // rather than from one global flag (#252).
 interface FieldUpdate {
-  field: keyof Proposed;
+  field: MetadataField;
   fieldName: string;
   value: string;
   policy: WritePolicy;
@@ -377,7 +374,7 @@ interface FieldUpdate {
 // What a run would write. Decided whole before any write, so a dry run can
 // report it and a real run writes exactly this.
 function planUpdates(
-  metadata: MetadataFields,
+  metadata: FieldValues,
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
 ): FieldUpdate[] {
@@ -412,7 +409,7 @@ function planUpdates(
 // one. A preserved field that is already populated would not be written
 // whatever came back, so its answer does not matter and is not reported.
 function unansweredChoices(
-  metadata: MetadataFields,
+  metadata: FieldValues,
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
 ): MetadataField[] {
