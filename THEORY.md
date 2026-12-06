@@ -8,7 +8,8 @@ Written for someone competent and short on time, inheriting this next month.
 An Obsidian note is two things stapled together: a body the user wrote, and a YAML
 frontmatter block of structured fields above it. Metadator derives the second from the
 first. You run a command on a note, or automation names one through the CLI; the note's
-prose goes to Claude; `description`, `title` and, when it is on, a choice-field `eyebrow` come back and are written into frontmatter.
+prose goes to Claude; `description`, `title` and, when they are on, the choice fields
+`eyebrow` and `kind` come back and are written into frontmatter.
 
 That is the whole domain. The interesting part is not the deriving — one API call does
 that — but everything arranged around the fact that **each derivation costs the user real
@@ -16,7 +17,7 @@ money and overwrites something they may care about.** Nearly every non-obvious d
 this codebase traces to one of those two facts. If a piece of code puzzles you, ask which
 of the two it is defending against; that question has a good hit rate.
 
-The vault this was built for has 2,263 notes. That number explains more of the design than
+The vault this was built for has about 2,800 notes (2,789 on 2026-12-06). That number explains more of the design than
 any abstraction does: it is large enough that a bad write policy, repeated note by note,
 corrupts more than you can repair by hand.
 
@@ -33,7 +34,7 @@ decision, made per field, against a **write policy** the user controls:
 | `regenerate` | replace what is there with what came back |
 | `preserve`   | write only if the field is empty          |
 
-The vocabulary is uniform across both fields on purpose. "Always regenerate" is one idea
+The vocabulary is uniform across every field on purpose. "Always regenerate" is one idea
 you turn on per field, not a behavior wearing a different name on each.
 
 **Why per field at all.** The two fields are kept differently, and a single global setting
@@ -44,6 +45,24 @@ up a sprawling tag list (tags were generated then) also rewrote every title
 unconditionally. There was no configuration that fixed one without damaging the other.
 That bind is what the per-field policy exists to break, and `title` defaults to `preserve`
 because rewriting it silently changes a note's public identity.
+
+**A choice field's list bounds what `regenerate` may replace.** `eyebrow` and `kind` take
+one value from a configured list, and the model can only answer from it. Some values a
+note legitimately holds are left off the list on purpose: `kind`'s `journal`, `index` and
+`archive` are set by templates and by archiving, not read from the text. If `regenerate`
+replaced whatever was there, it would turn every journal into a log. So a populated choice
+field holding a value off its list is never written, under either policy (#334). The policy
+decides between the model and a value it could have produced; it does not let the model
+overwrite a value it never could.
+
+**Fields differ in whether "none" is an answer.** Most notes have no `eyebrow`, so an empty
+answer is the usual one and writes nothing. Every note has a `kind`, so an empty answer is
+wrong. `CHOICE_ALLOWS_NONE` declares which is which, as a fact about the field and not a
+setting. A field that must answer is offered no empty value in the schema or the prompt.
+When one comes back without a listed value anyway, validation still drops it quietly,
+because the adapter cannot know whether it mattered. `metadata.ts` can: it reports the
+field as unanswered only if it would have been written, and only after writing the call's
+other fields, which were paid for.
 
 **Every write is a scalar.** Tag generation was removed in #310: the plugin neither reads
 nor writes `tags`, and a note keeps whatever it already holds there. The list-valued write
@@ -119,9 +138,11 @@ needed.
 
 **Prose may be displayed, never matched.** The `error` arm still carries a free-form
 `reason` for display, but a renderer that needs to know _which kind_ of failure occurred
-gets a typed carrier — `FrontmatterWriteError`, checked with `instanceof` beside
-`ClaudeApiError`. Not `startsWith`, and not "not a `ClaudeApiError`, therefore a write
-failure": a `cachedRead` that throws inside `getContent` lands in the same catch.
+gets a typed carrier, `FrontmatterWriteError` or `UnansweredChoiceError`, checked with
+`instanceof` beside `ClaudeApiError`. Not `startsWith`, and not "not a `ClaudeApiError`,
+therefore a write failure": a `cachedRead` that throws inside `getContent` lands in the
+same catch. Both carriers mark an error that can follow a partial write, which is why the
+CLI reads the note's fields back on an `error` too.
 
 ## Invariants worth knowing before you edit
 
@@ -131,6 +152,11 @@ write and non-empty when writing is a bug that only appears under load. It is de
 _not_ a falsiness check: `0` and `false` are present, meaningful frontmatter values, and
 folding them in with `""` meant a note with `title: 0` was sent to the API under a
 preserve policy and then overwritten by the very re-check that exists to prevent it.
+
+**One answer to "would this field be written?"** `willWrite` is asked by `shouldGenerate`
+before the call, by `planUpdates` after it, and by the unanswered check. If any two of
+them answered differently, the plugin would bill a call it then writes nothing from, or
+report a missing `kind` that would never have been written.
 
 **The decision is re-made at write time.** Under `preserve`, whether a field is empty is
 checked again _inside_ `processFrontMatter`, against live frontmatter rather than the
@@ -174,7 +200,7 @@ back without them, which would silently turn a switched-off field back on. Schem
 it a third time: its migration deletes the four tag settings (#310), and the bump keeps a
 v5 build from saving them back. Schema v7 is the empty migration again: normalization
 fills the eyebrow keys (#308), and the bump keeps a v6 build from saving the file back
-without them.
+without them. Schema v8 does the same for the kind keys (#322).
 
 ## What it accommodates, and what it does not
 
@@ -183,7 +209,10 @@ settings option (a field, its default and its normalization in `migrateSettings`
 row in the settings tab's declarative definitions — the label records _are_ the
 enumerations); a new schema migration (one entry keyed by the
 version it produces — and `applyMigrations` throws at load if you bump the version without
-adding it).
+adding it); a new field (a declaration in `METADATA_FIELDS` and its key maps, its
+settings, a migration and settings-tab rows), and a new choice field (the same plus a
+`CHOICE_VALUES_KEY` entry and a `CHOICE_ALLOWS_NONE` answer). `kind` arrived that way;
+the only new logic it needed was for the one way it differs from `eyebrow`.
 
 **Expensive, and where an unwitting maintainer does damage:**
 
@@ -212,6 +241,11 @@ Where I am inferring from code, and where the code is in tension with any story 
   `metadata.ts` no longer imports `obsidian` at runtime. Only the first remains, which is
   reason enough not to fold it back, but the module is less load-bearing than its comments
   imply.
+- **The `kind` prompt is untested against real notes.** The quality check
+  (`scripts/compare-models.ts`) can score the model's `kind` against the values notes
+  already carry, but as of 5.2.0 it has not been run on any. The six default values and
+  the prompt's writing-versus-reference test come from the vault's own triage rules, not
+  from measured agreement.
 - **The tokenizer is an approximation nobody has validated.** It counts with a regex and
   leaves spaces uncounted on purpose, approximating how BPE absorbs whitespace into the
   following word. Whether the count tracks a real tokenizer within any particular margin is

@@ -1,5 +1,30 @@
 # Changelog
 
+## 5.2.0
+
+Metadator can name what a note is, as `kind`, from a fixed list that always has an answer, and debug logging records what each call cost in tokens.
+
+### Added
+
+- **The `kind` field, a choice field that must answer.** It names what a note is from `kindValues`: `reference`, `writing`, `principle`, `config`, `project` and `log` by default. `journal`, `index` and `archive` are left out, because templates and archiving set them. Unlike `eyebrow`, the tool schema and the prompt offer no empty answer. When a kind that would have been written comes back empty or off the list, the other fields are still written, `kind` is not, and the run reports it with a notice from the command and an `error` from `metadator:result`. `enableKind` defaults to off and `kindPolicy` to `preserve`, so an upgrade changes nothing. (#322, #334)
+- **Kind settings.** The settings tab gains a Kind group (toggle, field name, values, prompt) and a kind row under Write policy. (#334)
+- **Token counts in the debug log.** With debug logging on, `claude_request_completed` carries `inputTokens` and `outputTokens`. So does `claude_request_failed` when a response arrived but failed validation. (#329, #334)
+
+### Changed
+
+- **A choice field never replaces an existing value off its list**, under either write policy. Under `regenerate`, a value the list does not hold, such as a template's `kind: journal` or an `eyebrow` typed by hand, is left as it is. (#334)
+- **`metadator:result` reports more on a partial run.** An `error` from a run that reached the note now carries the note's fields as they stand after the run. A `dry-run` preview carries `unanswered` when `kind` came back without a listed value. (#334)
+- **Settings schema 7 → 8.** The migration is a bump only: normalization fills the five kind keys with the field off. As with v7, a 5.1.0 install syncing the same `data.json` goes read-only instead of saving it back without them. Update every device. (#334)
+- **`@anthropic-ai/sdk` 1.3.0 → 1.14.0.** (#326, #331)
+
+### Internal
+
+- `bun run compare-models` is the quality check. It takes any number of note paths, `--models` (any model IDs), `--settings` (a `data.json` read through `migrateSettings`) and `--fields`. It sends each note exactly as the plugin would, through `prepareContent` and `contentLimit`, prints median latency and tokens per model, and scores `kind` against a note's existing value. (#332, #333, #334)
+- bun fmt's settings move from `.prettierrc.json` and `.prettierignore` to `[fmt]` in `bunfig.toml`. (#330)
+- Dev tooling: `@biomejs/biome` 2.6.10, `@types/bun` 1.4.5, `@types/node` 26.6.11, `obsidian` 1.16.0. (#326, #331, #335)
+- `main.js` grows from 377,985 to 437,004 bytes.
+- `WALKTHROUGH.md` is regenerated for the kind field and the shared content preparation.
+
 ## 5.1.0
 
 Metadator can name a note's form from a fixed list, and `metadator:generate` answers before the Obsidian CLI stops listening.
