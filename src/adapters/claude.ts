@@ -10,13 +10,6 @@ import {
   requiresChoice,
 } from "../settings";
 
-// Output budget for the model's tool-use response (every generated field).
-// Distinct from settings.contentTokenLimit, which bounds the input note content.
-const MAX_RESPONSE_TOKENS = 2048;
-// Models on the auto-tool-choice path think before answering, and thinking
-// tokens count against max_tokens. 2048 leaves too little room for the tool
-// call to land, so give that path its own larger budget.
-const MAX_RESPONSE_TOKENS_AUTO_TOOL_CHOICE = 8192;
 // About three times the slowest call measured, rounded up to the nearest 5 s,
 // never under 20 s (#345): 40 calls on 20 real notes, slowest 6.1 s on the auto
 // path, which thinks. With the SDK's retries a stalled call gives up in about
@@ -28,18 +21,54 @@ const REQUEST_TIMEOUT_MS = 20_000;
 export const SDK_MAX_RETRIES = 2;
 const TOOL_NAME = "submit_metadata";
 
-// Models that reject a forced tool_choice ({type: "tool"}) with a 400: the
-// fable and mythos families by prefix, so later releases are handled without a
-// code change, and Claude Opus 5.5 by id (Claude Opus 5 still accepts forcing).
-// These models get tool_choice "auto" plus an explicit instruction.
-const AUTO_TOOL_CHOICE_FAMILIES = /^claude-(?:fable-|mythos-|opus-5-5)/;
-
 // Appended to the system prompt on the auto path, where nothing but the
 // instruction makes the model call the tool.
 const TOOL_CALL_INSTRUCTION = `Respond only by calling the ${TOOL_NAME} tool. Do not write a text reply.`;
 
+type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+// What the request sends for a family of models, declared in one place so a
+// new model is one entry in MODEL_FAMILIES (#339). maxTokens is the output
+// budget for the tool-use response, distinct from settings.contentTokenLimit,
+// which bounds the input note content. An absent effort sends none, leaving
+// the model's own default.
+interface ModelFamily {
+  toolChoice: "forced" | "auto";
+  maxTokens: number;
+  effort?: Effort;
+}
+
+// Every model not matched below: the tool call is forced, the stronger
+// guarantee, and the model does not think before it, so 2048 tokens is ample.
+const FORCED_FAMILY: ModelFamily = { toolChoice: "forced", maxTokens: 2048 };
+
+// Models that reject a forced tool_choice ({type: "tool"}) with a 400. They
+// get tool_choice "auto" plus TOOL_CALL_INSTRUCTION, and they think before
+// answering: thinking tokens count against max_tokens and 2048 leaves too
+// little room for the tool call to land, hence the larger budget, and effort
+// "low", since metadata extraction needs no deep reasoning.
+const AUTO_FAMILY: ModelFamily = {
+  toolChoice: "auto",
+  maxTokens: 8192,
+  effort: "low",
+};
+
+// First match wins. The fable and mythos families match by prefix, so later
+// releases are handled without a code change; Claude Opus 5.5 matches by id,
+// because Claude Opus 5 still accepts forcing.
+const MODEL_FAMILIES: ReadonlyArray<{ match: RegExp; family: ModelFamily }> = [
+  { match: /^claude-(?:fable-|mythos-|opus-5-5)/, family: AUTO_FAMILY },
+];
+
+function modelFamily(model: string): ModelFamily {
+  return (
+    MODEL_FAMILIES.find(({ match }) => match.test(model))?.family ??
+    FORCED_FAMILY
+  );
+}
+
 export function usesAutoToolChoice(model: string): boolean {
-  return AUTO_TOOL_CHOICE_FAMILIES.test(model);
+  return modelFamily(model).toolChoice === "auto";
 }
 
 export type ClaudeErrorKind =
@@ -241,31 +270,24 @@ export async function callClaudeForMetadata(
 
   const fields = enabledFields(settings);
   const tool = buildToolSchema(fields, settings);
-  const autoToolChoice = usesAutoToolChoice(settings.anthropicModel);
+  const family = modelFamily(settings.anthropicModel);
+  const autoToolChoice = family.toolChoice === "auto";
 
   let message: Awaited<ReturnType<typeof anthropic.messages.create>>;
   try {
     message = await anthropic.messages.create(
       {
         model: settings.anthropicModel,
-        max_tokens: autoToolChoice
-          ? MAX_RESPONSE_TOKENS_AUTO_TOOL_CHOICE
-          : MAX_RESPONSE_TOKENS,
+        max_tokens: family.maxTokens,
         system: autoToolChoice
           ? `${system}\n\n${TOOL_CALL_INSTRUCTION}`
           : system,
         messages: [{ role: "user", content: userMessage }],
         tools: [tool],
-        // Forced tool use is a 400 on the auto families; keep it everywhere
-        // else, where it is the stronger guarantee.
         tool_choice: autoToolChoice
           ? { type: "auto" }
           : { type: "tool", name: TOOL_NAME },
-        // Metadata extraction needs no deep reasoning; low effort keeps the
-        // thinking these models always do from crowding out the tool call.
-        ...(autoToolChoice
-          ? { output_config: { effort: "low" as const } }
-          : {}),
+        ...(family.effort && { output_config: { effort: family.effort } }),
       },
       {
         timeout: REQUEST_TIMEOUT_MS,
