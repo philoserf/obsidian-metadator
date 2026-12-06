@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { isAbortError } from "../errors";
+import { errorMessage, isAbortError } from "../errors";
 import {
   type ChoiceSettings,
   choiceValues,
@@ -233,8 +233,7 @@ function classifyError(error: unknown): ClaudeApiError {
   if (error instanceof Anthropic.APIError) {
     return new ClaudeApiError("api", error.message);
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return new ClaudeApiError("unknown", message);
+  return new ClaudeApiError("unknown", errorMessage(error));
 }
 
 // The model's answer as FieldValues. A free-text field is present exactly when

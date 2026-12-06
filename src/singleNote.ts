@@ -1,7 +1,11 @@
 import { type App, Notice } from "obsidian";
 import { ClaudeApiError } from "./adapters/claude";
-import { FrontmatterWriteError, UnansweredChoiceError } from "./errors";
-import { logError } from "./logger";
+import {
+  errorMessage,
+  FrontmatterWriteError,
+  UnansweredChoiceError,
+} from "./errors";
+import { errorFields, logError } from "./logger";
 import { generateMetadataForFile, type SkipReason } from "./metadata";
 import {
   anyFieldEnabled,
@@ -26,9 +30,7 @@ function notifyError(error: unknown): void {
   // was reported as "Unexpected error" (#239).
   if (error instanceof FrontmatterWriteError) {
     new Notice(
-      `Could not write ${error.fields.join(", ")} to this note's frontmatter: ${
-        error.cause instanceof Error ? error.cause.message : String(error.cause)
-      }`,
+      `Could not write ${error.fields.join(", ")} to this note's frontmatter: ${errorMessage(error.cause)}`,
       8000,
     );
     return;
@@ -75,10 +77,7 @@ function notifyError(error: unknown): void {
         return;
     }
   }
-  new Notice(
-    `Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
-    8000,
-  );
+  new Notice(`Unexpected error: ${errorMessage(error)}`, 8000);
 }
 
 // Every skip gets a sentence. The command used to fall off the end of an
@@ -154,11 +153,6 @@ export async function generateMetadata(
     file: file.path,
     errorKind:
       result.error instanceof ClaudeApiError ? result.error.kind : "unknown",
-    errorMessage:
-      result.error instanceof Error
-        ? result.error.message
-        : String(result.error),
-    errorName: result.error instanceof Error ? result.error.name : undefined,
-    errorStack: result.error instanceof Error ? result.error.stack : undefined,
+    ...errorFields(result.error),
   });
 }

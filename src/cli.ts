@@ -5,8 +5,10 @@ import {
   parseYaml,
   type TFile,
 } from "obsidian";
+import { errorMessage } from "./errors";
 import { newRequestId } from "./logger";
 import {
+  cachedFrontMatter,
   type FileResult,
   generateMetadataForFile,
   skipBeforeCall,
@@ -224,7 +226,7 @@ export async function generate(
     return {
       status: "error",
       file: path,
-      reason: error instanceof Error ? error.message : String(error),
+      reason: errorMessage(error),
     };
   }
 }
@@ -251,10 +253,7 @@ function cachedFields(
   settings: MetadataConfig,
 ): FieldValues<unknown> {
   if (file.extension !== "md") return {};
-  return fieldsFrom(
-    app.metadataCache.getFileCache(file)?.frontmatter ?? {},
-    settings,
-  );
+  return fieldsFrom(cachedFrontMatter(app, file), settings);
 }
 
 // Read back from disk, not from what the pipeline sent: under `preserve` the

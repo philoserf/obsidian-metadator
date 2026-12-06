@@ -8,12 +8,13 @@ import { updateFrontMatter } from "./adapters/frontmatter";
 import { contentLimit, getContent } from "./content/getContent";
 import { isEmptyValue } from "./emptyValue";
 import {
+  errorMessage,
   FrontmatterWriteError,
   isAbortError,
   UnansweredChoiceError,
 } from "./errors";
 import { acquire, release } from "./inFlight";
-import { logDebug, logError, newRequestId } from "./logger";
+import { errorFields, logDebug, logError, newRequestId } from "./logger";
 import { buildPrompt } from "./prompt";
 import {
   choiceValues,
@@ -163,10 +164,19 @@ export function skipBeforeCall(
 ): SkipReason | undefined {
   if (file.extension !== "md") return "not_markdown";
   if (!settings.anthropicApiKey) return "no_api_key";
-  const frontMatter = app.metadataCache.getFileCache(file)?.frontmatter || {};
-  if (!shouldGenerate(frontMatter, settings)) return "already_populated";
+  if (!shouldGenerate(cachedFrontMatter(app, file), settings)) {
+    return "already_populated";
+  }
   if (signal?.aborted) return "cancelled";
   return undefined;
+}
+
+// A note's frontmatter as the metadata cache holds it, or an empty record.
+export function cachedFrontMatter(
+  app: App,
+  file: TFile,
+): Record<string, unknown> {
+  return app.metadataCache.getFileCache(file)?.frontmatter ?? {};
 }
 
 export function generateMetadataForFile(
@@ -189,7 +199,7 @@ export async function generateMetadataForFile(
 ): Promise<FileResult | PreviewResult> {
   const skip = skipBeforeCall(app, file, settings, opts.signal);
   if (skip) return { kind: "skipped", file, reason: skip };
-  const frontMatter = app.metadataCache.getFileCache(file)?.frontmatter || {};
+  const frontMatter = cachedFrontMatter(app, file);
 
   // Guards both entry points at the one place they share. Without it, a
   // double-triggered hotkey — or the command run on a file a CLI call is
@@ -220,17 +230,13 @@ export async function generateMetadataForFile(
     const unanswered = unansweredChoices(
       metadata,
       settings,
-      app.metadataCache.getFileCache(file)?.frontmatter || {},
+      cachedFrontMatter(app, file),
     );
     if (opts.dryRun) {
       const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
       return { kind: "preview", file, proposed, unanswered };
     }
-    const unansweredNote =
-      unanswered.length > 0
-        ? new UnansweredChoiceError(unanswered).message
-        : undefined;
     const outcome = await writeUpdates(
       app,
       file,
@@ -238,32 +244,32 @@ export async function generateMetadataForFile(
       requestId,
       opts.signal,
     );
+    const partial = outcome.changed ? " (other fields were written)" : "";
+    const unansweredError =
+      unanswered.length > 0 ? new UnansweredChoiceError(unanswered) : undefined;
     if (outcome.failures.length > 0) {
       // A write that threw is not "nothing to do": the request was made and
       // billed, and the note did not get what the user asked for. Report it as
       // an error so the single-note flow shows a notice and the CLI reports
       // `error`; both treat "skipped" as unremarkable.
       const fields = outcome.failures.map((f) => f.field);
-      const partial = outcome.changed ? " (other fields were written)" : "";
       return {
         kind: "error",
         file,
         // The write failure is the error the renderers act on, but an
         // unanswered field is still news, so it rides along in the prose.
-        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}${unansweredNote ? `; ${unansweredNote}` : ""}`,
+        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}${unansweredError ? `; ${unansweredError.message}` : ""}`,
         error: new FrontmatterWriteError(fields, outcome.failures[0]?.error),
       };
     }
-    if (unanswered.length > 0) {
+    if (unansweredError) {
       // Not nothing_written: the call was billed for a field the note needed,
       // and the user should hear that it did not arrive.
-      const error = new UnansweredChoiceError(unanswered);
-      const partial = outcome.changed ? " (other fields were written)" : "";
       return {
         kind: "error",
         file,
-        reason: `${error.message}${partial}`,
-        error,
+        reason: `${unansweredError.message}${partial}`,
+        error: unansweredError,
       };
     }
     return outcome.changed
@@ -276,7 +282,7 @@ export async function generateMetadataForFile(
     return {
       kind: "error",
       file,
-      reason: error instanceof Error ? error.message : String(error),
+      reason: errorMessage(error),
       error,
     };
   } finally {
@@ -291,6 +297,9 @@ async function requestMetadata(
   signal?: AbortSignal,
 ): Promise<{ requestId: string; metadata: FieldValues }> {
   const requestId = newRequestId();
+  // Decided once: the records and the token counts they report go together.
+  const logging = settings.debugLogging;
+  const debug = logging ? logDebug : () => {};
 
   const contentStr = await getContent(
     app,
@@ -305,16 +314,14 @@ async function requestMetadata(
     `article-${requestId}`,
   );
 
-  if (settings.debugLogging) {
-    logDebug({
-      event: "claude_request_start",
-      file: file.path,
-      model: settings.anthropicModel,
-      requestId,
-      promptLength: system.length,
-      contentLength: userMessage.length,
-    });
-  }
+  debug({
+    event: "claude_request_start",
+    file: file.path,
+    model: settings.anthropicModel,
+    requestId,
+    promptLength: system.length,
+    contentLength: userMessage.length,
+  });
 
   const startedAt = Date.now();
   let metadata: FieldValues;
@@ -323,41 +330,37 @@ async function requestMetadata(
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
       signal,
       // Only when logging: the counts are for the console, nowhere else.
-      ...(settings.debugLogging && {
+      ...(logging && {
         onUsage: (u: TokenUsage) => {
           usage = u;
         },
       }),
     });
   } catch (error) {
-    if (settings.debugLogging) {
-      logDebug({
-        event: "claude_request_failed",
-        file: file.path,
-        model: settings.anthropicModel,
-        requestId,
-        durationMs: Date.now() - startedAt,
-        errorKind: error instanceof ClaudeApiError ? error.kind : "unknown",
-        errorMessage: error instanceof Error ? error.message : String(error),
-        // Set when the response arrived and failed validation: billed anyway.
-        inputTokens: usage?.inputTokens,
-        outputTokens: usage?.outputTokens,
-      });
-    }
-    throw error;
-  }
-
-  if (settings.debugLogging) {
-    logDebug({
-      event: "claude_request_completed",
+    debug({
+      event: "claude_request_failed",
       file: file.path,
       model: settings.anthropicModel,
       requestId,
       durationMs: Date.now() - startedAt,
+      errorKind: error instanceof ClaudeApiError ? error.kind : "unknown",
+      errorMessage: errorMessage(error),
+      // Set when the response arrived and failed validation: billed anyway.
       inputTokens: usage?.inputTokens,
       outputTokens: usage?.outputTokens,
     });
+    throw error;
   }
+
+  debug({
+    event: "claude_request_completed",
+    file: file.path,
+    model: settings.anthropicModel,
+    requestId,
+    durationMs: Date.now() - startedAt,
+    inputTokens: usage?.inputTokens,
+    outputTokens: usage?.outputTokens,
+  });
 
   return { requestId, metadata };
 }
@@ -465,9 +468,7 @@ async function writeUpdates(
         file: file.path,
         requestId,
         field: u.fieldName,
-        errorMessage: error instanceof Error ? error.message : String(error),
-        errorName: error instanceof Error ? error.name : undefined,
-        errorStack: error instanceof Error ? error.stack : undefined,
+        ...errorFields(error),
       });
       failures.push({ field: u.fieldName, error });
       return false;

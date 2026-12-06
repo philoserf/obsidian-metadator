@@ -1,3 +1,5 @@
+import { errorMessage } from "./errors";
+
 // Lightweight structured logging for the request path.
 //
 // Concurrent runs (the command and CLI calls) can interleave log lines
@@ -7,8 +9,8 @@
 // generator for its run ids, which never appear in these records.
 
 // Every optional field accepts undefined: a record is built from values that
-// may be unknown (an error without a stack), and an undefined field is simply
-// not logged.
+// may be unknown (token counts before a response), and the console shows such
+// a field as undefined.
 export interface LogFields {
   event: string;
   file?: string | undefined;
@@ -27,6 +29,20 @@ export interface LogFields {
 }
 
 const PREFIX = "[Metadator]";
+
+// The error fields of a record, from anything thrown. A thrown non-Error has
+// no name or stack, so those keys are left out rather than set to undefined.
+export function errorFields(
+  error: unknown,
+): Pick<LogFields, "errorName" | "errorStack"> & { errorMessage: string } {
+  return {
+    errorMessage: errorMessage(error),
+    ...(error instanceof Error && {
+      errorName: error.name,
+      errorStack: error.stack,
+    }),
+  };
+}
 
 export function logDebug(fields: LogFields): void {
   console.log(PREFIX, fields);
