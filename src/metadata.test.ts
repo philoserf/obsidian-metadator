@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { App } from "obsidian";
-import {
-  FrontmatterWriteError,
-  UnansweredChoiceError,
-  WriteCancelledError,
-} from "./errors";
+import { IncompleteRunError } from "./errors";
 import { DEFAULT_SETTINGS, type MetadataConfig } from "./settings";
 
 // Mock Anthropic SDK to return controlled responses
@@ -936,8 +932,13 @@ describe("concurrent edits during the API call (#178)", () => {
       reason: expect.stringContaining("(other fields were written)"),
     });
     const error = (result as { error: unknown }).error;
-    expect(error).toBeInstanceOf(WriteCancelledError);
-    expect((error as WriteCancelledError).fields).toEqual(["title"]);
+    expect(error).toBeInstanceOf(IncompleteRunError);
+    expect(error).toMatchObject({
+      failed: [],
+      unreached: ["title"],
+      unanswered: [],
+      written: true,
+    });
   });
 
   test("a valid 'none' is an answer, not nothing usable (#390)", async () => {
@@ -1370,8 +1371,11 @@ describe("a kind the model cannot name (#322)", () => {
     expect(fm.kind).toBeUndefined();
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
-      expect((result.error as UnansweredChoiceError).fields).toEqual(["kind"]);
+      expect(result.error).toBeInstanceOf(IncompleteRunError);
+      expect(result.error).toMatchObject({
+        unanswered: ["kind"],
+        written: true,
+      });
       expect(result.reason).toContain("other fields were written");
     }
   });
@@ -1425,7 +1429,11 @@ describe("a kind the model cannot name (#322)", () => {
     expect(writes()).toBe(0);
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.error).toBeInstanceOf(UnansweredChoiceError);
+      expect(result.error).toBeInstanceOf(IncompleteRunError);
+      expect(result.error).toMatchObject({
+        unanswered: ["kind"],
+        written: false,
+      });
       expect(result.reason).not.toContain("other fields were written");
     }
   });
@@ -1513,7 +1521,8 @@ describe("a kind the model cannot name (#322)", () => {
 
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.error).toBeInstanceOf(FrontmatterWriteError);
+      expect(result.error).toBeInstanceOf(IncompleteRunError);
+      expect(result.error).toMatchObject({ unanswered: ["kind"] });
       expect(result.reason).toContain("failed to write frontmatter");
       expect(result.reason).toContain("no listed value for kind");
     }

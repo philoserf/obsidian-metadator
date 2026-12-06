@@ -7,13 +7,7 @@ import {
 import { updateFrontMatter } from "./adapters/frontmatter";
 import { contentLimit, getContent } from "./content/getContent";
 import { isEmptyValue } from "./emptyValue";
-import {
-  errorMessage,
-  FrontmatterWriteError,
-  isAbortError,
-  UnansweredChoiceError,
-  WriteCancelledError,
-} from "./errors";
+import { errorMessage, IncompleteRunError, isAbortError } from "./errors";
 import { acquire, release } from "./inFlight";
 import { errorFields, logDebug, logError, newRequestId } from "./logger";
 import { buildPrompt } from "./prompt";
@@ -275,53 +269,34 @@ export async function generateMetadataForFile(
       requestId,
       opts.signal,
     );
-    const partial = outcome.changed ? " (other fields were written)" : "";
-    const unansweredError =
-      unanswered.length > 0 ? new UnansweredChoiceError(unanswered) : undefined;
     // Stopped before any write landed: some field was never reached, so the
     // outcome says nothing about the answer or the note, only that the call
-    // was paid for. It outranks an unanswered field the stop kept unwritten.
-    const stopped = outcome.unreached.length > 0;
-    if (!outcome.changed && stopped && outcome.failures.length === 0) {
+    // was paid for. It outranks an unanswered field, which the user hears
+    // about on a run that gets to write.
+    if (
+      !outcome.changed &&
+      outcome.unreached.length > 0 &&
+      outcome.failures.length === 0
+    ) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
-    const cancelError = stopped
-      ? new WriteCancelledError(outcome.unreached)
-      : undefined;
-    if (outcome.failures.length > 0) {
-      // A write that threw is not "nothing to do": the request was made and
-      // billed, and the note did not get what the user asked for. Report it as
-      // an error so the single-note flow shows a notice and the CLI reports
-      // `error`; both treat "skipped" as unremarkable.
-      const fields = outcome.failures.map((f) => f.field);
-      return {
-        kind: "error",
-        file,
-        // The write failure is the error the renderers act on, but an
-        // unanswered field is still news, so it rides along in the prose.
-        reason: `failed to write frontmatter: ${fields.join(", ")}${partial}${cancelError ? `; ${cancelError.message}` : ""}${unansweredError ? `; ${unansweredError.message}` : ""}`,
-        error: new FrontmatterWriteError(fields, outcome.failures[0]?.error),
-      };
-    }
-    if (cancelError) {
-      // Some fields were written and the rest never reached: not success, and
-      // it outranks an unanswered field the cancel kept unwritten (#395).
-      return {
-        kind: "error",
-        file,
-        reason: `${cancelError.message}${partial}`,
-        error: cancelError,
-      };
-    }
-    if (unansweredError) {
-      // Not nothing_written: the call was billed for a field the note needed,
-      // and the user should hear that it did not arrive.
-      return {
-        kind: "error",
-        file,
-        reason: `${unansweredError.message}${partial}`,
-        error: unansweredError,
-      };
+    // Anything else short of every field is an error, not "nothing to do":
+    // the request was billed and the note did not get all the user asked for,
+    // so the single-note flow shows a notice and the CLI reports `error`.
+    // Every reason goes in one carrier, so none hides another (#395).
+    if (
+      outcome.failures.length > 0 ||
+      outcome.unreached.length > 0 ||
+      unanswered.length > 0
+    ) {
+      const error = new IncompleteRunError({
+        failed: outcome.failures.map((f) => f.field),
+        ...(outcome.failures[0] && { failure: outcome.failures[0].error }),
+        unreached: outcome.unreached,
+        unanswered: unanswered.map((f) => settings[FIELDS[f].nameKey]),
+        written: outcome.changed,
+      });
+      return { kind: "error", file, reason: error.message, error };
     }
     if (outcome.changed) return { kind: "changed", file };
     // Every field was reached and none written. Each ended kept (passed over

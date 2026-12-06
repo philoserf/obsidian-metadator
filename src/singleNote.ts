@@ -1,11 +1,6 @@
 import { type App, Notice } from "obsidian";
 import { ClaudeApiError } from "./adapters/claude";
-import {
-  errorMessage,
-  FrontmatterWriteError,
-  UnansweredChoiceError,
-  WriteCancelledError,
-} from "./errors";
+import { errorMessage, IncompleteRunError } from "./errors";
 import { errorFields, logError } from "./logger";
 import { generateMetadataForFile, type SkipReason } from "./metadata";
 import {
@@ -25,30 +20,39 @@ export interface InteractiveGenerateOptions {
   signal?: AbortSignal;
 }
 
+const were = (fields: string[]) => (fields.length > 1 ? "were" : "was");
+
+// One sentence per reason the run fell short, so a cancel, a failed write and
+// an unanswered field reported together are all heard (#395).
+function shortfallNotice(e: IncompleteRunError): string {
+  const sentences: string[] = [];
+  if (e.failed.length > 0) {
+    sentences.push(
+      `Could not write ${e.failed.join(", ")} to this note's frontmatter: ${errorMessage(e.failure)}.`,
+    );
+  }
+  if (e.unreached.length > 0) {
+    sentences.push(
+      `Cancelled before ${e.unreached.join(", ")} ${were(e.unreached)} written.`,
+    );
+  }
+  if (e.unanswered.length > 0) {
+    const fields = e.unanswered.join(", ");
+    sentences.push(
+      `The model named no ${fields} from your list, so ${fields} ${were(e.unanswered)} not written. Run it again or set it by hand.`,
+    );
+  }
+  if (e.written) sentences.push("Other fields were written.");
+  if (e.unreached.length > 0) sentences.push("The request was still billed.");
+  return sentences.join(" ");
+}
+
 function notifyError(error: unknown): void {
   // Checked before the ClaudeApiError branches: a write failure never reached
   // the API, and without this it fell through to the generic bottom case and
   // was reported as "Unexpected error" (#239).
-  if (error instanceof FrontmatterWriteError) {
-    new Notice(
-      `Could not write ${error.fields.join(", ")} to this note's frontmatter: ${errorMessage(error.cause)}`,
-      8000,
-    );
-    return;
-  }
-  if (error instanceof UnansweredChoiceError) {
-    const fields = error.fields.join(", ");
-    new Notice(
-      `The model named no ${fields} from your list, so ${fields} was not written; any other fields were. Run it again or set it by hand.`,
-      8000,
-    );
-    return;
-  }
-  if (error instanceof WriteCancelledError) {
-    new Notice(
-      `Generation cancelled after writing some fields; ${error.fields.join(", ")} was not written. The request was still billed.`,
-      8000,
-    );
+  if (error instanceof IncompleteRunError) {
+    new Notice(shortfallNotice(error), 8000);
     return;
   }
   if (error instanceof ClaudeApiError) {
@@ -165,7 +169,11 @@ export async function runCommand(
     event: "generation_failed",
     file: file.path,
     errorKind:
-      result.error instanceof ClaudeApiError ? result.error.kind : "unknown",
+      result.error instanceof ClaudeApiError
+        ? result.error.kind
+        : result.error instanceof IncompleteRunError
+          ? "incomplete"
+          : "unknown",
     ...errorFields(result.error),
   });
 }
