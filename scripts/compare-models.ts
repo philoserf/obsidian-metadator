@@ -4,7 +4,8 @@
 // deterministic to assert. Run with:
 //
 //   ANTHROPIC_API_KEY=sk-... bun run compare-models \
-//     [--models a,b] [--settings data.json] [--fields a,b] [note.md ...]
+//     [--models a,b] [--settings data.json] [--fields a,b] [--effort low]
+//     [note.md ...]
 //
 // Note paths are given at run time and nothing about them is committed: this
 // repo is public. With no paths, a built-in sample note is used.
@@ -14,7 +15,9 @@
 // --settings reads a plugin data.json through migrateSettings, as the plugin
 // would, so the run uses your prompts, values and truncation; the default is
 // DEFAULT_SETTINGS. --fields switches on exactly the named fields, over
-// whichever settings are in use.
+// whichever settings are in use. --effort sends that effort level to every
+// model, in place of each family's own (#342); without it each model sends
+// what the plugin would.
 //
 // Each note goes through prepareContent and contentLimit and is wrapped in a
 // per-request tag, so the model sees what the plugin would send, an empty
@@ -24,7 +27,13 @@
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ClaudeApiError, callClaudeForMetadata } from "../src/adapters/claude";
+import {
+  ClaudeApiError,
+  callClaudeForMetadata,
+  EFFORT_LEVELS,
+  effortFor,
+  isEffort,
+} from "../src/adapters/claude";
 import { stripFrontMatter } from "../src/content/frontmatter";
 import { contentLimit, prepareContent } from "../src/content/getContent";
 import { newRequestId } from "../src/logger";
@@ -157,6 +166,7 @@ async function main() {
       models: { type: "string" },
       settings: { type: "string" },
       fields: { type: "string" },
+      effort: { type: "string" },
     },
     allowPositionals: true,
   });
@@ -165,6 +175,10 @@ async function main() {
       ? Object.keys(MODEL_OPTION_LABELS)
       : list(values.models);
   if (models.length === 0) fail("--models names no model");
+  const effort = values.effort;
+  if (effort !== undefined && !isEffort(effort)) {
+    fail(`--effort: ${effort} is not one of ${EFFORT_LEVELS.join(", ")}`);
+  }
 
   let base = loadSettings(values.settings);
   if (values.fields !== undefined) base = withFields(base, list(values.fields));
@@ -189,7 +203,8 @@ async function main() {
   console.log(
     `Comparing ${models.length} models on ${notes.length} note(s): ${models.join(", ")}`,
   );
-  console.log(`Fields: ${[...fields].join(", ")}\n`);
+  console.log(`Fields: ${[...fields].join(", ")}`);
+  console.log(`Effort: ${effort ?? "each model's own"}\n`);
 
   const stats = new Map<string, ModelStats>(
     models.map((m) => [
@@ -245,6 +260,7 @@ async function main() {
               s.inputTokens.push(u.inputTokens);
               s.outputTokens.push(u.outputTokens);
             },
+            effort,
           },
         );
         const durationMs = Date.now() - startedAt;
@@ -282,6 +298,7 @@ async function main() {
     const s = stats.get(model);
     if (!s) continue;
     const parts = [
+      `effort ${effortFor(model, effort) ?? "model default"}`,
       `${s.durations.length} ok`,
       `${s.errors} errors`,
       `median ${fmt(median(s.durations), "ms")}`,
