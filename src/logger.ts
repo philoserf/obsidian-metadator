@@ -21,6 +21,8 @@ export interface LogFields {
   field?: string | undefined;
   promptLength?: number | undefined;
   contentLength?: number | undefined;
+  inputTokens?: number | undefined;
+  outputTokens?: number | undefined;
 }
 
 const PREFIX = "[Metadator]";

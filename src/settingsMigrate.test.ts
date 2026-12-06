@@ -145,6 +145,11 @@ describe("migrateSettings", () => {
       eyebrowPolicy: "regenerate",
       eyebrowPrompt: "e",
       eyebrowValues: ["Letter", "Speech"],
+      kindFieldName: "type",
+      enableKind: true,
+      kindPolicy: "regenerate",
+      kindPrompt: "k",
+      kindValues: ["note", "essay"],
     };
 
     expect(ok(validLoaded)).toEqual({ ...DEFAULT_SETTINGS, ...validLoaded });
@@ -578,7 +583,7 @@ describe("schema v6: tag generation removed (#310)", () => {
 describe("schema v7: the eyebrow choice field (#308)", () => {
   test("a v6 file loads at v7 with the eyebrow field off and defaulted", () => {
     const settings = ok({ schemaVersion: 6, descriptionPolicy: "preserve" });
-    expect(settings.schemaVersion).toBe(7);
+    expect(settings.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(settings.enableEyebrow).toBe(false);
     expect(settings.eyebrowFieldName).toBe("eyebrow");
     expect(settings.eyebrowPolicy).toBe("preserve");
@@ -616,5 +621,35 @@ describe("schema v7: the eyebrow choice field (#308)", () => {
     expect(settings.eyebrowFieldName).toBe("eyebrow");
     expect(settings.titleFieldName).toBe("title");
     expect(settings.descriptionFieldName).toBe("description");
+  });
+});
+
+describe("schema v8: the kind choice field (#322)", () => {
+  test("a v7 file loads at v8 with kind off and defaulted, the rest kept", () => {
+    const settings = ok({
+      schemaVersion: 7,
+      enableEyebrow: true,
+      descriptionPolicy: "preserve",
+    });
+    expect(settings.schemaVersion).toBe(8);
+    expect(settings.enableKind).toBe(false);
+    expect(settings.kindFieldName).toBe("kind");
+    expect(settings.kindPolicy).toBe("preserve");
+    expect(settings.kindValues).toEqual([
+      "reference",
+      "writing",
+      "principle",
+      "config",
+      "project",
+      "log",
+    ]);
+    expect(settings.enableEyebrow).toBe(true);
+    expect(settings.descriptionPolicy).toBe("preserve");
+  });
+
+  test("a kind name that collides with an enabled field resets them all", () => {
+    const settings = ok({ enableKind: true, kindFieldName: "title" });
+    expect(settings.kindFieldName).toBe("kind");
+    expect(settings.titleFieldName).toBe("title");
   });
 });

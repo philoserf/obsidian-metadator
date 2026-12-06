@@ -27,11 +27,18 @@ type Fields = Partial<Record<MetadataField, unknown>>;
 // parse the outcome instead of scraping a sentence. `reason` on a skip is the
 // closed SkipReason union and safe to match; on an error it is prose, for
 // display only. A `preview` (from `dry-run`) carries only the fields the run
-// would write, with the values it would write; nothing was written.
+// would write, with the values it would write, and `unanswered` when a field
+// that must answer did not (#322); nothing was written. An error from a run
+// that reached the note also carries what the note now holds, because some
+// fields may have been written before or beside the failure.
 export type CliOutput =
   | ({ status: "changed" | "skipped"; file: string; reason?: string } & Fields)
-  | ({ status: "preview"; file: string } & Proposed)
-  | { status: "error"; file?: string; reason: string };
+  | ({
+      status: "preview";
+      file: string;
+      unanswered?: MetadataField[];
+    } & Proposed)
+  | ({ status: "error"; file?: string; reason: string } & Fields);
 
 // The Obsidian CLI stops waiting for a handler after roughly 10-20 ms and
 // prints nothing, while the handler finishes in the background (#323). A
@@ -181,13 +188,25 @@ export async function generate(
       if (preview.kind === "skipped") {
         return { status: "skipped", file: path, reason: preview.reason };
       }
-      return { status: "preview", file: path, ...preview.proposed };
+      return {
+        status: "preview",
+        file: path,
+        ...preview.proposed,
+        ...(preview.unanswered.length > 0 && {
+          unanswered: preview.unanswered,
+        }),
+      };
     }
     const result = await generateMetadataForFile(app, file, settings, {
       signal,
     });
     if (result.kind === "error") {
-      return { status: "error", file: path, reason: result.reason };
+      return {
+        status: "error",
+        file: path,
+        reason: result.reason,
+        ...(await readFields(app, file, settings)),
+      };
     }
     return {
       status: result.kind,

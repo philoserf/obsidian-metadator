@@ -10,12 +10,18 @@ import {
   CHOICE_VALUE_MAX_LENGTH,
   CHOICE_VALUES_KEY,
   CHOICE_VALUES_MAX,
+  type ChoiceField,
+  type ChoiceValuesKey,
   DEFAULT_SETTINGS,
+  type FIELD_NAME_KEY,
+  type FIELD_PROMPT_KEY,
   isModelId,
   MAX_CONTENT_TOKEN_LIMIT,
+  type MetadataField,
   type MetadataToolSettings,
   MODEL_OPTION_LABELS,
   PROMPT_MAX_LENGTH,
+  requiresChoice,
   TRUNCATE_METHOD_LABELS,
   WRITE_POLICY_LABELS,
 } from "./settings";
@@ -73,13 +79,8 @@ export function apiKeyStatus(id: string, onDevice: readonly string[]): string {
     : `This device's keychain has no secret named "${id}". Add your key in Settings → Keychain under that name, or choose another secret here.`;
 }
 
-type FieldNameKey =
-  | "descriptionFieldName"
-  | "titleFieldName"
-  | "eyebrowFieldName";
-type PromptKey = "descriptionPrompt" | "titlePrompt" | "eyebrowPrompt";
-type ChoiceValuesKey =
-  (typeof CHOICE_VALUES_KEY)[keyof typeof CHOICE_VALUES_KEY];
+type FieldNameKey = (typeof FIELD_NAME_KEY)[MetadataField];
+type PromptKey = (typeof FIELD_PROMPT_KEY)[MetadataField];
 const CHOICE_KEYS: ReadonlySet<string> = new Set(
   Object.values(CHOICE_VALUES_KEY),
 );
@@ -177,6 +178,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
             enableDescription: true,
             enableTitle: true,
             enableEyebrow: true,
+            enableKind: true,
           })
             ? undefined
             : `Must differ from the other frontmatter field names.`,
@@ -200,14 +202,13 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     };
   }
 
-  private choices(
-    label: string,
-    key: ChoiceValuesKey,
-    disabled?: () => boolean,
-  ) {
+  private choices(label: string, field: ChoiceField, disabled?: () => boolean) {
+    const key: ChoiceValuesKey = CHOICE_VALUES_KEY[field];
     return {
       name: `${label} values`,
-      desc: `The values ${label.toLowerCase()} may take, separated by commas. The model picks one or none; anything else it returns is not written.`,
+      desc: requiresChoice(field)
+        ? `The values ${label.toLowerCase()} may take, separated by commas. The model must pick one; when it names none from the list, nothing is written and the run says so. An existing value off the list is never replaced.`
+        : `The values ${label.toLowerCase()} may take, separated by commas. The model picks one or none; anything else it returns is not written. An existing value off the list is never replaced.`,
       control: {
         type: "text" as const,
         key,
@@ -242,6 +243,7 @@ export class MetadataToolSettingTab extends PluginSettingTab {
     const descriptionOff = () => !settings().enableDescription;
     const titleOff = () => !settings().enableTitle;
     const eyebrowOff = () => !settings().enableEyebrow;
+    const kindOff = () => !settings().enableKind;
 
     return [
       {
@@ -342,6 +344,16 @@ export class MetadataToolSettingTab extends PluginSettingTab {
             },
           },
           {
+            name: "Kind write policy",
+            desc: "Always Regenerate: replace on every run; Preserve Existing: only write when the field is empty. Preserve is the default because triage and templates set kind. To check an existing kind, switch to Always Regenerate and use a dry run.",
+            control: {
+              type: "dropdown",
+              key: "kindPolicy",
+              options: WRITE_POLICY_LABELS,
+              disabled: kindOff,
+            },
+          },
+          {
             name: "Truncate content",
             desc: "Limit content sent to the API to reduce costs.",
             control: { type: "toggle", key: "truncateContent" },
@@ -407,8 +419,22 @@ export class MetadataToolSettingTab extends PluginSettingTab {
             control: { type: "toggle", key: "enableEyebrow" },
           },
           this.fieldName("Eyebrow", "eyebrowFieldName", eyebrowOff),
-          this.choices("Eyebrow", "eyebrowValues", eyebrowOff),
+          this.choices("Eyebrow", "eyebrow", eyebrowOff),
           this.prompt("Eyebrow", "eyebrowPrompt", eyebrowOff),
+        ],
+      },
+      {
+        type: "group",
+        heading: "Kind",
+        items: [
+          {
+            name: "Enable kind",
+            desc: "Name what a note is from a fixed list, such as reference, writing or project. Every note has one, so the model must choose a value; when it names none from the list, kind is not written and the run says so. When off, a kind is not requested and an existing value is left as it is.",
+            control: { type: "toggle", key: "enableKind" },
+          },
+          this.fieldName("Kind", "kindFieldName", kindOff),
+          this.choices("Kind", "kind", kindOff),
+          this.prompt("Kind", "kindPrompt", kindOff),
         ],
       },
     ];

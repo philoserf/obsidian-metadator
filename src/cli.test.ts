@@ -312,6 +312,46 @@ describe("metadator:generate with the eyebrow field (#308)", () => {
   });
 });
 
+// #322: kind must answer. When it does not, the other fields are written and
+// the output says so, with what the note now holds.
+describe("metadator:generate with the kind field (#322)", () => {
+  const on = (o: Partial<MetadataConfig> = {}) =>
+    settings({ enableKind: true, ...o });
+
+  test("an unanswered kind is an error that still prints the written fields", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUse({ description: "d", title: "T", kind: "essay" }),
+    );
+
+    const out = await run(makeApp({}), on());
+
+    expect(out).toMatchObject({
+      status: "error",
+      file: "Inbox/X.md",
+      description: "d",
+      title: "T",
+    });
+    expect(out.reason).toContain("kind");
+    expect(out).not.toHaveProperty("kind");
+  });
+
+  test("a dry run previews the rest and lists kind as unanswered", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUse({ description: "d", title: "T", kind: "essay" }),
+    );
+
+    const out = await run(makeApp({}), on(), { "dry-run": "true" });
+
+    expect(out).toEqual({
+      status: "preview",
+      file: "Inbox/X.md",
+      title: "T",
+      description: "d",
+      unanswered: ["kind"],
+    });
+  });
+});
+
 // #323: the Obsidian CLI stops waiting after ~10-20 ms, so generate starts
 // the run and `metadator:result` reads it back.
 describe("metadator:generate starts, metadator:result reads (#323)", () => {

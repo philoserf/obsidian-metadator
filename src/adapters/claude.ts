@@ -1,12 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { isAbortError } from "../errors";
 import {
+  type ChoiceSettings,
   choiceValues,
   enabledFields,
   METADATA_FIELDS,
   type MetadataConfig,
   type MetadataField,
-  type MetadataToolSettings,
+  requiresChoice,
 } from "../settings";
 
 // Output budget for the model's tool-use response (every generated field).
@@ -64,6 +65,15 @@ export type MetadataFields = Partial<Record<MetadataField, string>>;
 // both mean "not cancellable".
 export interface CallClaudeOptions {
   signal?: AbortSignal | undefined;
+  // Called with the billed token counts once a response arrives, before it is
+  // validated: a response that fails validation was billed all the same.
+  // Its own type, so the SDK's usage shape stays inside this module (#329).
+  onUsage?: ((usage: TokenUsage) => void) | undefined;
+}
+
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
 }
 
 interface JsonSchemaProperty {
@@ -78,6 +88,7 @@ const SCHEMA_DESCRIPTION: Record<MetadataField, string> = {
   title: "Concise title for the article. Follow the user's title instructions.",
   eyebrow:
     "The article's form. Follow the user's eyebrow instructions; an empty string means none applies.",
+  kind: "What the note is. Follow the user's kind instructions; one value always applies.",
 };
 
 // The answer a choice field gives when none of its values applies. In the
@@ -87,11 +98,12 @@ export const NO_CHOICE = "";
 
 // Only the enabled fields are declared, and every declared field is required.
 // A disabled field is absent from both lists, so the model is never asked for
-// it (#305). A choice field is an enum of its values plus NO_CHOICE (#308).
+// it (#305). A choice field is an enum of its values, plus NO_CHOICE where
+// the field allows none (#308, #322).
 // Exported for tests.
 export function buildToolSchema(
   fields: ReadonlySet<MetadataField>,
-  settings: Pick<MetadataToolSettings, "eyebrowValues">,
+  settings: ChoiceSettings,
 ) {
   const properties: Record<string, JsonSchemaProperty> = {};
   const required: MetadataField[] = [];
@@ -101,7 +113,9 @@ export function buildToolSchema(
     properties[field] = {
       type: "string",
       description: SCHEMA_DESCRIPTION[field],
-      ...(values && { enum: [...values, NO_CHOICE] }),
+      ...(values && {
+        enum: requiresChoice(field) ? [...values] : [...values, NO_CHOICE],
+      }),
     };
     required.push(field);
   }
@@ -144,7 +158,7 @@ function classifyError(error: unknown): ClaudeApiError {
 export function validateMetadataInput(
   input: unknown,
   fields: ReadonlySet<MetadataField>,
-  settings: Pick<MetadataToolSettings, "eyebrowValues">,
+  settings: ChoiceSettings,
 ): MetadataFields {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new ClaudeApiError("api", "Tool input was not an object");
@@ -158,7 +172,9 @@ export function validateMetadataInput(
     if (values) {
       // A choice field never fails the request: none, a missing value and an
       // off-list value all mean "write nothing", so the free-text fields that
-      // arrived correctly are kept (#308).
+      // arrived correctly are kept (#308). For a field that must answer, the
+      // absence is reported by metadata.ts, which knows whether it would have
+      // been written (#322).
       if (typeof value === "string" && values.includes(value)) {
         out[field] = value;
       }
@@ -256,6 +272,11 @@ export async function callClaudeForMetadata(
     if (isAbortError(error)) throw error;
     throw classifyError(error);
   }
+
+  options.onUsage?.({
+    inputTokens: message.usage.input_tokens,
+    outputTokens: message.usage.output_tokens,
+  });
 
   // Checked before the content blocks, because a truncated tool call can still
   // parse. validateMetadataInput only asserts the fields are strings, not that

@@ -30,3 +30,18 @@ export class FrontmatterWriteError extends Error {
     this.cause = cause;
   }
 }
+
+// A choice field that must name a value (kind, #322) and came back with none
+// or one off its list. The other fields from that billed call are written;
+// this carries which fields went unanswered, for the same reason
+// FrontmatterWriteError carries its fields: renderers branch on the type,
+// never on the prose in FileResult.reason.
+export class UnansweredChoiceError extends Error {
+  readonly fields: string[];
+
+  constructor(fields: string[]) {
+    super(`no listed value for ${fields.join(", ")} in the model's answer`);
+    this.name = "UnansweredChoiceError";
+    this.fields = fields;
+  }
+}

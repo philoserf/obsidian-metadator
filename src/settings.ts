@@ -11,7 +11,7 @@ export const MAX_CONTENT_TOKEN_LIMIT = 1_000_000;
 
 // Bump CURRENT_SCHEMA_VERSION whenever a new migration is added to MIGRATIONS
 // in settingsMigrate.ts. Each migration's key is the schema version it produces.
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 
 export interface MetadataToolSettings {
   schemaVersion: number;
@@ -26,12 +26,14 @@ export interface MetadataToolSettings {
   descriptionFieldName: string;
   titleFieldName: string;
   eyebrowFieldName: string;
+  kindFieldName: string;
 
   // Feature toggles, one per field. A field that is off is not asked for, not
   // in the prompt, and never written (#305).
   enableDescription: boolean;
   enableTitle: boolean;
   enableEyebrow: boolean;
+  enableKind: boolean;
   debugLogging: boolean;
 
   // Content truncation
@@ -43,15 +45,18 @@ export interface MetadataToolSettings {
   descriptionPolicy: WritePolicy;
   titlePolicy: WritePolicy;
   eyebrowPolicy: WritePolicy;
+  kindPolicy: WritePolicy;
 
   // Prompts
   descriptionPrompt: string;
   titlePrompt: string;
   eyebrowPrompt: string;
+  kindPrompt: string;
 
   // The values a choice field may take (#308). Anything else the model
   // returns is not written.
   eyebrowValues: string[];
+  kindValues: string[];
 }
 
 // Settings with the API key resolved out of secret storage. Built in one
@@ -66,20 +71,23 @@ const MODEL_ID_MAX_LENGTH = 100;
 
 // The generated fields, in prompt order. Two kinds: a free-text field takes
 // whatever string the model writes; a choice field (one with an entry in
-// CHOICE_VALUES_KEY) takes one of a configured list, or nothing at all when
-// none applies (#308). Every layer walks this list and the key maps below, so
+// CHOICE_VALUES_KEY) takes one of a configured list, and where
+// CHOICE_ALLOWS_NONE says so, nothing at all when none applies (#308, #322).
+// Every layer walks this list and the key maps below, so
 // a field is added by declaring it here, not by editing each layer.
-export type MetadataField = "description" | "title" | "eyebrow";
+export type MetadataField = "description" | "title" | "eyebrow" | "kind";
 export const METADATA_FIELDS: readonly MetadataField[] = [
   "description",
   "title",
   "eyebrow",
+  "kind",
 ];
 
 export const FIELD_LABEL = {
   description: "Description",
   title: "Title",
   eyebrow: "Eyebrow",
+  kind: "Kind",
 } as const satisfies Record<MetadataField, string>;
 
 // Each field's settings keys, so code that walks the fields names them once.
@@ -87,31 +95,60 @@ export const FIELD_NAME_KEY = {
   description: "descriptionFieldName",
   title: "titleFieldName",
   eyebrow: "eyebrowFieldName",
+  kind: "kindFieldName",
 } as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
 
 export const FIELD_ENABLE_KEY = {
   description: "enableDescription",
   title: "enableTitle",
   eyebrow: "enableEyebrow",
+  kind: "enableKind",
 } as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
 
 export const FIELD_POLICY_KEY = {
   description: "descriptionPolicy",
   title: "titlePolicy",
   eyebrow: "eyebrowPolicy",
+  kind: "kindPolicy",
 } as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
 
 export const FIELD_PROMPT_KEY = {
   description: "descriptionPrompt",
   title: "titlePrompt",
   eyebrow: "eyebrowPrompt",
+  kind: "kindPrompt",
 } as const satisfies Record<MetadataField, keyof MetadataToolSettings>;
 
 // The choice fields and where each keeps its allowed values. A field absent
 // here is free text.
 export const CHOICE_VALUES_KEY = {
   eyebrow: "eyebrowValues",
+  kind: "kindValues",
 } as const satisfies Partial<Record<MetadataField, keyof MetadataToolSettings>>;
+
+export type ChoiceField = keyof typeof CHOICE_VALUES_KEY;
+export type ChoiceValuesKey = (typeof CHOICE_VALUES_KEY)[ChoiceField];
+// The settings a choice field reads its values from.
+export type ChoiceSettings = Pick<MetadataToolSettings, ChoiceValuesKey>;
+
+// Whether a choice field may answer "none". Most notes have no eyebrow, so
+// none is the usual answer there; every note has a kind, so none is wrong and
+// the field is not offered it (#322). A declaration, not a setting: which
+// fields admit none is a fact about the field, not a preference.
+export const CHOICE_ALLOWS_NONE = {
+  eyebrow: true,
+  kind: false,
+} as const satisfies Record<ChoiceField, boolean>;
+
+function isChoiceField(field: MetadataField): field is ChoiceField {
+  return Object.hasOwn(CHOICE_VALUES_KEY, field);
+}
+
+// A choice field that must name a value: no "none" in its schema, and an
+// answer off the list is reported rather than passed over in silence.
+export function requiresChoice(field: MetadataField): boolean {
+  return isChoiceField(field) && !CHOICE_ALLOWS_NONE[field];
+}
 
 // Bounds on a choice list, so a stray paste cannot become a tool schema of
 // thousands of values.
@@ -120,18 +157,15 @@ export const CHOICE_VALUE_MAX_LENGTH = 50;
 
 // The allowed values of a choice field, or undefined for a free-text field.
 export function choiceValues(
-  settings: Pick<MetadataToolSettings, "eyebrowValues">,
+  settings: ChoiceSettings,
   field: MetadataField,
 ): readonly string[] | undefined {
-  const key = (
-    CHOICE_VALUES_KEY as Partial<Record<MetadataField, "eyebrowValues">>
-  )[field];
-  return key === undefined ? undefined : settings[key];
+  return isChoiceField(field) ? settings[CHOICE_VALUES_KEY[field]] : undefined;
 }
 
 type FieldToggles = Pick<
   MetadataToolSettings,
-  "enableDescription" | "enableTitle" | "enableEyebrow"
+  "enableDescription" | "enableTitle" | "enableEyebrow" | "enableKind"
 >;
 
 // The one answer to "which fields does a run generate?". The command, the CLI
@@ -160,7 +194,10 @@ export const NO_FIELDS_ENABLED_MESSAGE =
 export function areFieldNamesDistinct(
   names: Pick<
     MetadataToolSettings,
-    "descriptionFieldName" | "titleFieldName" | "eyebrowFieldName"
+    | "descriptionFieldName"
+    | "titleFieldName"
+    | "eyebrowFieldName"
+    | "kindFieldName"
   > &
     FieldToggles,
 ): boolean {
@@ -224,12 +261,16 @@ export const DEFAULT_SETTINGS: MetadataToolSettings = {
   descriptionFieldName: "description",
   titleFieldName: "title",
   eyebrowFieldName: "eyebrow",
+  kindFieldName: "kind",
 
   // Off by default: a note's form is a publishing concern, and turning it on
   // changes what every run asks for.
   enableDescription: true,
   enableTitle: true,
   enableEyebrow: false,
+  // Off by default too: the vault's triage and templates set kind today, and
+  // an upgrade should not start asking for it unbidden (#322).
+  enableKind: false,
   debugLogging: false,
 
   truncateContent: true,
@@ -244,6 +285,9 @@ export const DEFAULT_SETTINGS: MetadataToolSettings = {
   titlePolicy: "preserve",
   // A form set by hand is a decision, not a draft to refresh.
   eyebrowPolicy: "preserve",
+  // A kind set by triage or a template is kept. dry-run plans with the policy,
+  // so checking an existing kind means switching to regenerate first.
+  kindPolicy: "preserve",
 
   // These are starting points a user is expected to edit, so they are written
   // as rules a model can actually check itself against rather than adjectives
@@ -261,4 +305,12 @@ export const DEFAULT_SETTINGS: MetadataToolSettings = {
   eyebrowPrompt:
     "Name the piece's form. Poem: verse. Fiction: a story, or a voice that is not the author's own. Quotation: chiefly someone else's words, quoted. Anything else, including any essay, gets none.",
   eyebrowValues: ["Poem", "Fiction", "Quotation"],
+  // Writing-vs-reference is the hard call, so the prompt gives the test the
+  // vault's triage uses for it: whose voice, and written for whom.
+  kindPrompt:
+    "Name what the note is. reference: material consulted rather than authored: clippings, summaries of others' work, how-tos, explanations, glossaries, documentation, or a chatbot's reply. writing: the author's own writing for a reader, in the author's voice: essays, explainers, fiction, poems, recipes. principle: a framework or mental model the author lives by. config: dotfiles, tool configuration, agent prompts, CLAUDE.md files. project: a repo note, plan, worklist or practice plan. log: a running list or log. Between writing and reference, ask whose voice the text is in and whether it is written for a reader.",
+  // journal, index and archive are vault kinds too, left out on purpose:
+  // journals and indexes come from templates and their own folders, and
+  // archiving is a decision about a note, not a reading of it (#322).
+  kindValues: ["reference", "writing", "principle", "config", "project", "log"],
 };

@@ -167,3 +167,18 @@ describe("both fields disabled", () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 });
+
+describe("a kind the model cannot name (#322)", () => {
+  test("names the field once, not as an unexpected error", async () => {
+    mockCreate.mockResolvedValueOnce(
+      toolUse({ description: "d", title: "T", kind: "essay" }),
+    );
+
+    await generateMetadata(makeApp({}), settings({ enableKind: true }));
+
+    expect(shown()).toHaveLength(1);
+    const message = shown()[0];
+    expect(message).not.toContain("Unexpected error");
+    expect(message).toContain("no kind from your list");
+  });
+});

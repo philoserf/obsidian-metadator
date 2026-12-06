@@ -2,7 +2,7 @@
 
 ![Status: Stable](https://img.shields.io/badge/Status-Stable-brightgreen.svg)
 
-Generate metadata (description, title, and optionally eyebrow) for [Obsidian](https://obsidian.md/) notes using the [Anthropic Claude API](https://www.anthropic.com/api).
+Generate metadata (description, title, and optionally eyebrow and kind) for [Obsidian](https://obsidian.md/) notes using the [Anthropic Claude API](https://www.anthropic.com/api).
 
 ## You probably shouldn't install this
 
@@ -10,7 +10,7 @@ This is personal tooling, not a general-purpose plugin. It is opinionated in way
 
 - **Single user.** The only known installation is the maintainer's. Breaking changes can ship without migration paths (see `CHANGELOG.md` — 2.0.0 renamed `maxTokens` to `contentTokenLimit`, 2.0.1 dropped all pre-2.0 settings migrations).
 - **Paid API required.** The plugin calls Anthropic's Claude API. You supply and pay for your own API key; there is no free tier, no provider abstraction and no local-model path — swapping in another API means rewriting `src/adapters/claude.ts`.
-- **Frontmatter only.** Generated `description`, `title` and `eyebrow` are written to YAML frontmatter via Obsidian's `processFrontMatter()`. There is no body-content mode.
+- **Frontmatter only.** Generated `description`, `title`, `eyebrow` and `kind` are written to YAML frontmatter via Obsidian's `processFrontMatter()`. There is no body-content mode.
 - **No tags.** Tag generation was removed (#310). The plugin neither reads nor writes `tags`; whatever a note already holds there is left alone.
 - **One note per action.** There is no folder or bulk run (removed in #311); covering many notes means scripting the CLI below, one billed call per note.
 - **No issue triage for feature requests.** Bugs are welcome; feature requests from other users will almost always be closed as out-of-scope.
@@ -26,21 +26,25 @@ There are two ways in.
 **From the command line.** `obsidian metadator:generate path="Inbox/Note.md"` runs the one-note path on the named file, with Obsidian open. The Obsidian CLI stops waiting for a plugin after a few milliseconds, far less than an API call takes, so the run is read back in two steps:
 
 1. `metadator:generate` prints `{"status":"started","id":"…","file":"…"}` and the run goes on in the background. When the answer needs no API call — no such file, no key, every enabled field already populated under `preserve`, every field switched off — it prints that final result instead, and nothing is started.
-2. `obsidian metadator:result id=…` prints `{"status":"running","id":"…"}` until the run is done, then its result: one JSON object with `status` (`changed`, `skipped` or `error`), `file`, a `reason` when it did not change, and the note's `title`, `description` and `eyebrow` as they stand after the run, plus the `id`.
+2. `obsidian metadator:result id=…` prints `{"status":"running","id":"…"}` until the run is done, then its result: one JSON object with `status` (`changed`, `skipped` or `error`), `file`, a `reason` when it did not change, and the note's `title`, `description`, `eyebrow` and `kind` as they stand after the run, plus the `id`. An `error` from a run that reached the note carries them too, since some fields may have been written.
 
-One file per call. Add `dry-run` to see what would be written without writing it: the result's `status` is `preview` and only the fields a run would write appear, with the values it would write. The call is still made and billed. Results are kept in memory, for the last 50 runs, and go when Obsidian reloads the plugin.
+One file per call. Add `dry-run` to see what would be written without writing it: the result's `status` is `preview` and only the fields a run would write appear, with the values it would write, plus `unanswered` when `kind` came back without a listed value. The call is still made and billed. Results are kept in memory, for the last 50 runs, and go when Obsidian reloads the plugin.
 
 Both do the same thing. The plugin reads the note body — frontmatter stripped, optionally truncated — and sends it to Claude with a `submit_metadata` tool schema, requiring a structured tool call rather than asking for JSON in prose. The tool's input is type-checked before anything is written, and a response cut off at the token limit is rejected outright instead of writing a half-finished description.
 
-The results are written to `description`, `title` and `eyebrow` in YAML frontmatter — whichever are switched on — each according to its own write policy.
+The results are written to `description`, `title`, `eyebrow` and `kind` in YAML frontmatter — whichever are switched on — each according to its own write policy.
 
 Three groups of settings shape what happens on each run.
 
 ### Fields
 
-Each field has its own switch: `enableDescription` and `enableTitle`, both on by default, and `enableEyebrow`, off by default. A field that is off is left out of the prompt and the tool schema, so the model is never asked for it, and it is never written — an existing value in the note stays exactly as it is, neither overwritten nor deleted. Its field name, prompt and write policy are grayed out in the settings tab, and its field name no longer counts when the plugin checks that the names differ.
+Each field has its own switch: `enableDescription` and `enableTitle`, both on by default, and `enableEyebrow` and `enableKind`, off by default. A field that is off is left out of the prompt and the tool schema, so the model is never asked for it, and it is never written — an existing value in the note stays exactly as it is, neither overwritten nor deleted. Its field name, prompt and write policy are grayed out in the settings tab, and its field name no longer counts when the plugin checks that the names differ.
 
 **`eyebrow` is a choice field.** It names a note's form from a fixed list, `Poem`, `Fiction` and `Quotation` by default (`eyebrowValues`, edited as one comma-separated line), and most notes, essays above all, get no value at all. The tool schema offers the list plus an empty answer for none; anything else the model returns is not written, and never costs the other fields their answers. With it on, a note without an eyebrow is never "already populated", since an absent eyebrow is a valid state, so every run makes a call.
+
+**`kind` is a choice field that must answer.** It names what a note is, from `reference`, `writing`, `principle`, `config`, `project` and `log` by default (`kindValues`); `journal`, `index` and `archive` are left out because templates and archiving set them. Every note has a kind, so the tool schema offers no empty answer. When the model still returns none or a value off the list, the other fields are written, `kind` is not, and the run reports it: a notice from the command, an `error` from `metadator:result`. With `preserve` (the default), an existing kind is kept and the model's answer for it is ignored, `dry-run` included. To see what the model would choose for a note that has a kind, switch `kindPolicy` to `regenerate` and use `dry-run`.
+
+**A choice field never replaces a value off its list**, under either policy. A `kind: journal` set by a template, or an `eyebrow` typed by hand that the list does not hold, stays as it is.
 
 With every field off there is nothing to generate. The command says so in a notice, and `metadator:generate` returns an error; neither calls the API.
 
@@ -53,6 +57,7 @@ One policy per field, because the fields are kept differently: a description is 
 | `description` | `regenerate` · `preserve` | `regenerate` |
 | `title`       | `regenerate` · `preserve` | `preserve`   |
 | `eyebrow`     | `regenerate` · `preserve` | `preserve`   |
+| `kind`        | `regenerate` · `preserve` | `preserve`   |
 
 - **`regenerate`** replaces what is there with what the model returned.
 - **`preserve`** writes only when the field is empty, re-checking at write time so a value typed during the request is not clobbered.

@@ -1,6 +1,6 @@
 import { type App, Notice } from "obsidian";
 import { ClaudeApiError } from "./adapters/claude";
-import { FrontmatterWriteError } from "./errors";
+import { FrontmatterWriteError, UnansweredChoiceError } from "./errors";
 import { logError } from "./logger";
 import { generateMetadataForFile, type SkipReason } from "./metadata";
 import {
@@ -29,6 +29,14 @@ function notifyError(error: unknown): void {
       `Could not write ${error.fields.join(", ")} to this note's frontmatter: ${
         error.cause instanceof Error ? error.cause.message : String(error.cause)
       }`,
+      8000,
+    );
+    return;
+  }
+  if (error instanceof UnansweredChoiceError) {
+    const fields = error.fields.join(", ");
+    new Notice(
+      `The model named no ${fields} from your list, so ${fields} was not written; any other fields were. Run it again or set it by hand.`,
       8000,
     );
     return;
