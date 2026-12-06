@@ -57,6 +57,16 @@ describe("migrateSettings", () => {
     ).toBe("claude-haiku-4-5");
   });
 
+  test("keeps a saved model the dropdown no longer offers (#341)", () => {
+    // At the current schema version, as a 5.2.0 data.json holds it.
+    expect(
+      ok({
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        anthropicModel: "claude-haiku-4-5",
+      }).anthropicModel,
+    ).toBe("claude-haiku-4-5");
+  });
+
   test("does not change current values", () => {
     const settings = ok({
       schemaVersion: CURRENT_SCHEMA_VERSION,

@@ -419,11 +419,14 @@ describe("tool_choice by model family", () => {
     "system prompt\n\nRespond only by calling the submit_metadata tool. Do not write a text reply.";
   test.each([
     ["claude-sonnet-5", "forced"],
+    ["claude-haiku-5-5", "forced"],
     ["claude-opus-5", "forced"],
     ["claude-haiku-4-5", "forced"],
     ["claude-fable-5-1", "auto"],
     ["claude-mythos-5-1", "auto"],
     ["claude-opus-5-5", "auto"],
+    // Claude Sonnet 5.5 rejects a forced tool_choice with a 400 (#341).
+    ["claude-sonnet-5-5", "auto"],
   ] as const)("%s sends the %s family's request", async (model, family) => {
     mockCreate.mockResolvedValueOnce(
       toolUseResponse({ description: "d", title: "t" }),
@@ -455,6 +458,8 @@ describe("tool_choice by model family", () => {
     expect(usesAutoToolChoice("claude-fable-6")).toBe(true);
     expect(usesAutoToolChoice("claude-mythos-5-1")).toBe(true);
     expect(usesAutoToolChoice("claude-opus-5-5")).toBe(true);
+    expect(usesAutoToolChoice("claude-sonnet-5-5")).toBe(true);
+    expect(usesAutoToolChoice("claude-haiku-5-5")).toBe(false);
     expect(usesAutoToolChoice("claude-opus-5")).toBe(false);
     expect(usesAutoToolChoice("claude-sonnet-5")).toBe(false);
     expect(usesAutoToolChoice("claude-haiku-4-5")).toBe(false);
