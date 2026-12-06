@@ -36,6 +36,7 @@ import {
 } from "../src/adapters/claude";
 import { stripFrontMatter } from "../src/content/frontmatter";
 import { contentLimit, prepareContent } from "../src/content/getContent";
+import { errorMessage } from "../src/errors";
 import { newRequestId } from "../src/logger";
 import { buildPrompt } from "../src/prompt";
 import {
@@ -123,9 +124,7 @@ function loadSettings(path: string | undefined): MetadataToolSettings {
   try {
     loaded = JSON.parse(readFileSync(path, "utf-8"));
   } catch (error) {
-    fail(
-      `cannot read settings ${path}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    fail(`cannot read settings ${path}: ${errorMessage(error)}`);
   }
   const result = migrateSettings(loaded);
   if (result.kind === "ok") return result.settings;
@@ -191,9 +190,7 @@ async function main() {
     try {
       notes.push({ label: p, raw: readFileSync(p, "utf-8") });
     } catch (error) {
-      fail(
-        `cannot read ${p}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      fail(`cannot read ${p}: ${errorMessage(error)}`);
     }
   }
   if (notes.length === 0) {

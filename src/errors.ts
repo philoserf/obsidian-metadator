@@ -12,6 +12,11 @@ export function isAbortError(error: unknown): boolean {
   );
 }
 
+// The message of anything thrown: an Error's own, or the value as a string.
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // A frontmatter write that threw, carrying which fields failed. Modelled the
 // way the SDK's failures already are — a class the renderers can `instanceof`
 // — because the alternative is matching on the prose in FileResult.reason,
