@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 import {
   CURRENT_SCHEMA_VERSION,
   DEFAULT_SETTINGS,
+  FIELDS,
+  type FieldDescriptor,
   MAX_CONTENT_TOKEN_LIMIT,
+  METADATA_FIELDS,
   type MetadataToolSettings,
   PROMPT_MAX_LENGTH,
 } from "./settings";
@@ -661,5 +664,81 @@ describe("schema v8: the kind choice field (#322)", () => {
     const settings = ok({ enableKind: true, kindFieldName: "title" });
     expect(settings.kindFieldName).toBe("kind");
     expect(settings.titleFieldName).toBe("title");
+  });
+});
+
+// Every field, read from its descriptor, so a field added to FIELDS is
+// covered here without a new test (#356).
+describe("every field is normalized alike", () => {
+  for (const field of METADATA_FIELDS) {
+    const d: FieldDescriptor = FIELDS[field];
+
+    test(`${field}: invalid values fall back to the defaults`, () => {
+      const loaded: Record<string, unknown> = {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        [d.nameKey]: "   ",
+        [d.enableKey]: "yes",
+        [d.policyKey]: "sometimes",
+        [d.promptKey]: "x".repeat(PROMPT_MAX_LENGTH + 1),
+      };
+      if (d.choice) loaded[d.choice.valuesKey] = "not a list";
+      const s = ok(loaded);
+
+      expect(s[d.nameKey]).toBe(DEFAULT_SETTINGS[d.nameKey]);
+      expect(s[d.enableKey]).toBe(DEFAULT_SETTINGS[d.enableKey]);
+      expect(s[d.policyKey]).toBe(DEFAULT_SETTINGS[d.policyKey]);
+      expect(s[d.promptKey]).toBe(DEFAULT_SETTINGS[d.promptKey]);
+      if (d.choice) {
+        expect(s[d.choice.valuesKey]).toEqual(
+          DEFAULT_SETTINGS[d.choice.valuesKey],
+        );
+      }
+    });
+
+    test(`${field}: an empty prompt falls back to the default`, () => {
+      const s = ok({
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        [d.promptKey]: "",
+      });
+      expect(s[d.promptKey]).toBe(DEFAULT_SETTINGS[d.promptKey]);
+    });
+
+    test(`${field}: valid values are kept, the name trimmed`, () => {
+      const loaded: Record<string, unknown> = {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        [d.nameKey]: ` my_${field} `,
+        [d.enableKey]: !DEFAULT_SETTINGS[d.enableKey],
+        [d.policyKey]:
+          DEFAULT_SETTINGS[d.policyKey] === "preserve"
+            ? "regenerate"
+            : "preserve",
+        [d.promptKey]: `Write the ${field}.`,
+      };
+      if (d.choice) loaded[d.choice.valuesKey] = [" a ", "b", "a", ""];
+      const s = ok(loaded);
+
+      expect(s[d.nameKey]).toBe(`my_${field}`);
+      expect(s[d.enableKey]).toBe(!DEFAULT_SETTINGS[d.enableKey]);
+      expect(s[d.policyKey]).not.toBe(DEFAULT_SETTINGS[d.policyKey]);
+      expect(s[d.promptKey]).toBe(`Write the ${field}.`);
+      if (d.choice) expect(s[d.choice.valuesKey]).toEqual(["a", "b"]);
+    });
+  }
+});
+
+// data.json is saved from this object, so its key order is the file's layout.
+// Kept to DEFAULT_SETTINGS' order, so a refactor of how the object is built
+// cannot make every device re-save a reordered file; the same list also
+// fails if any key is missing (#356).
+describe("normalized settings keep DEFAULT_SETTINGS' keys and order", () => {
+  test("from an empty bag", () => {
+    expect(Object.keys(ok({}))).toEqual(Object.keys(DEFAULT_SETTINGS));
+  });
+
+  test("from a full bag in another order", () => {
+    const reversed = Object.fromEntries(
+      Object.entries(DEFAULT_SETTINGS).reverse(),
+    );
+    expect(Object.keys(ok(reversed))).toEqual(Object.keys(DEFAULT_SETTINGS));
   });
 });

@@ -211,6 +211,12 @@ export type ChoiceValuesKey = (typeof CHOICE_VALUES_KEY)[ChoiceField];
 // The settings a choice field reads its values from.
 export type ChoiceSettings = Pick<MetadataToolSettings, ChoiceValuesKey>;
 
+// Every settings key some field's descriptor names: the per-field settings,
+// as opposed to the plugin-wide ones.
+export type FieldSettingKey =
+  | Fields[MetadataField]["nameKey" | "enableKey" | "policyKey" | "promptKey"]
+  | ChoiceValuesKey;
+
 function isChoiceField(field: MetadataField): field is ChoiceField {
   return Object.hasOwn(CHOICE_VALUES_KEY, field);
 }
