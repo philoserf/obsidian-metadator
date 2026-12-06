@@ -297,7 +297,9 @@ async function requestMetadata(
   signal?: AbortSignal,
 ): Promise<{ requestId: string; metadata: FieldValues }> {
   const requestId = newRequestId();
-  const debug = settings.debugLogging ? logDebug : () => {};
+  // Decided once: the records and the token counts they report go together.
+  const logging = settings.debugLogging;
+  const debug = logging ? logDebug : () => {};
 
   const contentStr = await getContent(
     app,
@@ -328,7 +330,7 @@ async function requestMetadata(
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
       signal,
       // Only when logging: the counts are for the console, nowhere else.
-      ...(settings.debugLogging && {
+      ...(logging && {
         onUsage: (u: TokenUsage) => {
           usage = u;
         },
