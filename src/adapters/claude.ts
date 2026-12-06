@@ -205,16 +205,18 @@ export function buildToolSchema(
     };
     required.push(field);
   }
+  // `satisfies`, not a return annotation: the SDK types `properties` as
+  // unknown, and the tests read the declared properties back.
   return {
     name: TOOL_NAME,
     description:
       "Submit the generated metadata for the article. This is the only way to return results: call it once, with every required field. Each value is written into the note's YAML frontmatter as given.",
     input_schema: {
-      type: "object" as const,
+      type: "object",
       properties,
       required,
     },
-  };
+  } satisfies Anthropic.Tool;
 }
 
 function classifyError(error: unknown): ClaudeApiError {
@@ -374,14 +376,14 @@ export async function callClaudeForMetadata(
   if (!Array.isArray(message.content)) {
     throw new ClaudeApiError("api", "Response had no content blocks");
   }
-  const toolUses = message.content.filter((block) => block.type === "tool_use");
-  const toolUse = toolUses.find(
-    (block) => block.type === "tool_use" && block.name === TOOL_NAME,
+  const toolUses = message.content.filter(
+    (block): block is Anthropic.ToolUseBlock => block.type === "tool_use",
   );
-  if (toolUse?.type !== "tool_use") {
+  const toolUse = toolUses.find((block) => block.name === TOOL_NAME);
+  if (toolUse === undefined) {
     if (toolUses.length > 0) {
       const names = toolUses
-        .map((block) => (block.type === "tool_use" ? block.name : ""))
+        .map((block) => block.name)
         .filter((n) => n !== "")
         .join(", ");
       throw new ClaudeApiError(
