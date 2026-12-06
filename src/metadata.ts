@@ -88,7 +88,7 @@ export type SkipReason =
 // from the list, so regenerate would otherwise turn every journal into a log.
 //
 // The one answer, asked by shouldGenerate before the call, by planUpdates
-// after it, by the unanswered-choice check, and by writeField inside
+// after it (which also decides the unanswered fields, #394), and by writeField inside
 // processFrontMatter, against the note as it is at write time (#393). If they disagreed, a call
 // would be billed and nothing written from it, or a field reported unanswered
 // that would never have been written. planUpdates also passes over a value the
@@ -241,8 +241,10 @@ export async function generateMetadataForFile(
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
-    // The note as it is now, not the snapshot. A kind set by hand during the
-    // call means there is nothing to report, and a field edited during the
+    // The note as it is now, not the snapshot. A kind filled under preserve,
+    // or set off the list, during the call means there is nothing to report;
+    // a listed kind under regenerate would still be replaced, so an omitted
+    // answer is still reported. A field edited during the
     // call no longer holds the answer, so it is not unchanged; a preserve field
     // filled during the call is kept, so it is (#390).
     const live = cachedFrontMatter(app, file);
@@ -411,9 +413,10 @@ interface FieldUpdate {
   value: string;
 }
 
-// Each field the run was asked to write, sorted into exactly one of: what to
+// Each field the run was asked to write, sorted into at most one of: what to
 // write; `unchanged`, the note already holds it; `missing`, the model gave no
-// usable answer for it. Decided whole before any write, so a dry run can
+// usable answer for it; `unanswered`, a field that must name a value did not.
+// A choice field that may answer none and did is in none of them. Decided whole before any write, so a dry run can
 // report it and a real run writes exactly this.
 //
 // Two notes go into it. The snapshot from before the call says which fields

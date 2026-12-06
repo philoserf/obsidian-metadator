@@ -651,6 +651,29 @@ describe("concurrent edits during the API call (#178)", () => {
     expect(result).toMatchObject({ kind: "changed" });
   });
 
+  test("nor an off-list kind under regenerate that the user clears during the call (#394)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { kind: "journal", description: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      delete fm.kind;
+      return toolUseResponse({ description: "D", kind: "essay" });
+    });
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        enableTitle: false,
+        descriptionPolicy: "regenerate",
+        enableKind: true,
+        kindPolicy: "regenerate",
+        kindValues: ["log", "note"],
+      }),
+    );
+    expect(result).toMatchObject({ kind: "changed" });
+  });
+
   test("nor in a dry run's preview (#394)", async () => {
     const { app, settings } = kindClearedDuringCall();
     const result = await generateMetadataForFile(
