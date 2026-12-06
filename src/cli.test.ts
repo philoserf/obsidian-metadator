@@ -38,6 +38,7 @@ function toolUse(input: Record<string, unknown>) {
 function makeApp(opts: {
   frontmatter?: Record<string, unknown>;
   failWrites?: boolean;
+  failReads?: boolean;
   extension?: string;
 }): App {
   const fm = { ...(opts.frontmatter ?? {}) };
@@ -49,7 +50,10 @@ function makeApp(opts: {
     vault: {
       getFileByPath: (p: string) => (p === file.path ? file : null),
       cachedRead: async () => "body",
-      read: async () => onDisk(),
+      read: async () => {
+        if (opts.failReads) throw new Error("note was moved");
+        return onDisk();
+      },
     },
     fileManager: {
       processFrontMatter: async (
@@ -333,6 +337,24 @@ describe("metadator:generate with the kind field (#322)", () => {
     });
     expect(out.reason).toContain("kind");
     expect(out).not.toHaveProperty("kind");
+  });
+
+  // The read-back is a courtesy; it must never cost the run's own error (#337).
+  test("a failed read-back keeps the run's own reason, with no fields", async () => {
+    mockCreate.mockResolvedValue(
+      toolUse({ description: "d", title: "T", kind: "essay" }),
+    );
+    const expected = await run(makeApp({}), on());
+    expect(expected.status).toBe("error");
+    expect(expected.reason).toContain("kind");
+
+    const out = await run(makeApp({ failReads: true }), on());
+
+    expect(out).toEqual({
+      status: "error",
+      file: "Inbox/X.md",
+      reason: expected.reason,
+    });
   });
 
   test("a dry run previews the rest and lists kind as unanswered", async () => {

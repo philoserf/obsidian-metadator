@@ -201,11 +201,15 @@ export async function generate(
       signal,
     });
     if (result.kind === "error") {
+      // The read-back shows what a partial write left; it must never cost the
+      // run's own reason. A note moved or deleted during the call cannot be
+      // read, and the outer catch would report that instead (#337).
+      const fields = await readFields(app, file, settings).catch(() => ({}));
       return {
         status: "error",
         file: path,
         reason: result.reason,
-        ...(await readFields(app, file, settings)),
+        ...fields,
       };
     }
     return {
