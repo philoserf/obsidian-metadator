@@ -56,6 +56,8 @@ const {
   buildToolSchema,
   callClaudeForMetadata,
   ClaudeApiError,
+  effortFor,
+  isEffort,
   resetClientCache,
   usesAutoToolChoice,
   validateMetadataInput,
@@ -371,6 +373,60 @@ describe("callClaudeForMetadata", () => {
       expect.any(Object),
       expect.objectContaining({ signal: controller.signal }),
     );
+  });
+});
+
+describe("effort override (#342)", () => {
+  function lastRequest(): Record<string, unknown> {
+    const call = mockCreate.mock.calls.at(-1);
+    return (call as unknown[])[0] as Record<string, unknown>;
+  }
+
+  async function send(model: string, effort?: "low" | "high" | "max") {
+    mockCreate.mockResolvedValueOnce(
+      toolUseResponse({ description: "d", title: "t" }),
+    );
+    await callClaudeForMetadata(
+      "system prompt",
+      "u",
+      { ...settings, anthropicModel: model },
+      effort === undefined ? {} : { effort },
+    );
+    return lastRequest();
+  }
+
+  test("sets an effort on a forced model, which sends none by default", async () => {
+    expect((await send("claude-sonnet-5", "high")).output_config).toEqual({
+      effort: "high",
+    });
+  });
+
+  test("replaces an auto family's effort", async () => {
+    expect((await send("claude-fable-5-1", "max")).output_config).toEqual({
+      effort: "max",
+    });
+  });
+
+  test("changes nothing else in the request", async () => {
+    const base = await send("claude-sonnet-5");
+    const { output_config: _, ...rest } = await send("claude-sonnet-5", "high");
+    expect(rest).toEqual(base);
+  });
+
+  test("effortFor answers what a call sends", () => {
+    expect(effortFor("claude-sonnet-5")).toBeUndefined();
+    expect(effortFor("claude-fable-5-1")).toBe("low");
+    expect(effortFor("claude-sonnet-5", "max")).toBe("max");
+    expect(effortFor("claude-fable-5-1", "high")).toBe("high");
+  });
+
+  test("isEffort accepts the API's levels and nothing else", () => {
+    for (const level of ["low", "medium", "high", "xhigh", "max"]) {
+      expect(isEffort(level)).toBe(true);
+    }
+    for (const other of ["", "LOW", "extreme", "minimal"]) {
+      expect(isEffort(other)).toBe(false);
+    }
   });
 });
 

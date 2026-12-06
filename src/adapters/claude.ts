@@ -26,7 +26,27 @@ const TOOL_NAME = "submit_metadata";
 const TOOL_CALL_INSTRUCTION = `Respond only by calling the ${TOOL_NAME} tool. Do not write a text reply.`;
 
 // The SDK's own union, so the levels cannot drift from what the API accepts.
-type Effort = NonNullable<Anthropic.Messages.OutputConfig["effort"]>;
+export type Effort = NonNullable<Anthropic.Messages.OutputConfig["effort"]>;
+
+// The same levels at run time, for checking a value from outside (#342). The
+// Exclude below fails to compile if the SDK gains a level this list lacks.
+const EFFORT_LEVELS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly Effort[];
+const _everyEffortListed: Exclude<
+  Effort,
+  (typeof EFFORT_LEVELS)[number]
+> extends never
+  ? true
+  : never = true;
+
+export function isEffort(value: string): value is Effort {
+  return (EFFORT_LEVELS as readonly string[]).includes(value);
+}
 
 // What the request sends for a family of models, declared in one place so a
 // new model is one entry in MODEL_FAMILIES (#339). maxTokens is the output
@@ -74,6 +94,16 @@ function modelFamily(model: string): ModelFamily {
   );
 }
 
+// The effort a call to this model sends: the override where one is given,
+// else the family's, else none (the model's own default). One answer for the
+// request and for compare-models' summary.
+export function effortFor(
+  model: string,
+  override?: Effort,
+): Effort | undefined {
+  return override ?? modelFamily(model).effort;
+}
+
 export function usesAutoToolChoice(model: string): boolean {
   return modelFamily(model).toolChoice === "auto";
 }
@@ -109,6 +139,9 @@ export interface CallClaudeOptions {
   // validated: a response that fails validation was billed all the same.
   // Its own type, so the SDK's usage shape stays inside this module (#329).
   onUsage?: ((usage: TokenUsage) => void) | undefined;
+  // Replaces the model family's effort. For compare-models, which measures
+  // models at chosen efforts (#342); the plugin never sets it.
+  effort?: Effort | undefined;
 }
 
 export interface TokenUsage {
@@ -278,6 +311,7 @@ export async function callClaudeForMetadata(
   const fields = enabledFields(settings);
   const tool = buildToolSchema(fields, settings);
   const family = modelFamily(settings.anthropicModel);
+  const effort = effortFor(settings.anthropicModel, options.effort);
   const autoToolChoice = family.toolChoice === "auto";
 
   let message: Awaited<ReturnType<typeof anthropic.messages.create>>;
@@ -294,7 +328,7 @@ export async function callClaudeForMetadata(
         tool_choice: autoToolChoice
           ? { type: "auto" }
           : { type: "tool", name: TOOL_NAME },
-        ...(family.effort && { output_config: { effort: family.effort } }),
+        ...(effort && { output_config: { effort } }),
       },
       {
         timeout: REQUEST_TIMEOUT_MS,
