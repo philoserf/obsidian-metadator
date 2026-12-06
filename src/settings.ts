@@ -242,8 +242,9 @@ export const TRUNCATE_METHOD_LABELS: Record<TruncateMethod, string> = {
 // One policy per field, because the fields are kept differently (#252):
 // `description` is cheap and disposable, so it is fine to replace; `title` is
 // often externally synced and load-bearing, so it defaults to being left
-// alone. One vocabulary for all of them, so "always regenerate" is a single
-// idea you turn on per field. This record is the enumeration — see the note above
+// alone. eyebrow's and kind's reasons sit with their defaults in
+// DEFAULT_SETTINGS. One vocabulary for all of them, so "always regenerate" is
+// a single idea you turn on per field. This record is the enumeration — see the note above
 // MODEL_OPTION_LABELS.
 export const WRITE_POLICY_LABELS = {
   regenerate: "Always Regenerate",

@@ -3,7 +3,8 @@
 // Concurrent runs (the command and CLI calls) can interleave log lines
 // from several files. A short requestId minted per API request, plus a stable
 // event vocabulary, lets a reader scan the developer console and pick out the
-// lifecycle of any one request, including its failure.
+// lifecycle of any one request, including its failure. The CLI uses the same
+// generator for its run ids, which never appear in these records.
 
 // Every optional field accepts undefined: a record is built from values that
 // may be unknown (an error without a stack), and an undefined field is simply

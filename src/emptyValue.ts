@@ -6,7 +6,7 @@
 // "", and only "" belongs there: a frontmatter value of 0 or false is present
 // and meaningful. Getting that wrong compounded across the two callers — a note
 // with `title: 0` was judged empty by shouldGenerate, sent to the API under
-// `preserve`, then judged empty again by the update_if_empty re-check
+// `preserve` (then called `preserve_existing`), then judged empty again by the update_if_empty re-check
 // and overwritten, which is the exact outcome that re-check exists to prevent
 // (#201). Numbers and booleans fall through to `return false`, matching how
 // every other non-string scalar is already treated.
