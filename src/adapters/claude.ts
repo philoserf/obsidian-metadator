@@ -17,7 +17,11 @@ const MAX_RESPONSE_TOKENS = 2048;
 // tokens count against max_tokens. 2048 leaves too little room for the tool
 // call to land, so give that path its own larger budget.
 const MAX_RESPONSE_TOKENS_AUTO_TOOL_CHOICE = 8192;
-const REQUEST_TIMEOUT_MS = 60_000;
+// About three times the slowest call measured, rounded up to the nearest 5 s,
+// never under 20 s (#345): 40 calls on 20 real notes, slowest 6.1 s on the auto
+// path, which thinks. With the SDK's retries a stalled call gives up in about
+// a minute, not three. Re-derive it when a model or note sizes change.
+const REQUEST_TIMEOUT_MS = 20_000;
 // The SDK's own retries are the only ones: a rate limit, overload or dropped
 // connection is retried up to twice, then surfaces to the user. Pinned rather
 // than left to the SDK default so a change to it is deliberate.
