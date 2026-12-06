@@ -17,6 +17,7 @@ import { acquire, release } from "./inFlight";
 import { errorFields, logDebug, logError, newRequestId } from "./logger";
 import { buildPrompt } from "./prompt";
 import {
+  choiceOf,
   choiceValues,
   enabledFields,
   FIELDS,
@@ -235,7 +236,7 @@ export async function generateMetadataForFile(
     // call no longer holds the answer, so it is not unchanged; a preserve field
     // filled during the call is kept, so it is (#390).
     const live = cachedFrontMatter(app, file);
-    const { updates, unchanged } = planUpdates(
+    const { updates, unchanged, missing } = planUpdates(
       metadata,
       settings,
       frontMatter,
@@ -283,10 +284,13 @@ export async function generateMetadataForFile(
       };
     }
     if (outcome.changed) return { kind: "changed", file };
-    // Planned nothing because every answer was already there: the model did
-    // its job, so this is not "nothing usable".
+    // Nothing changed. A field the model left blank is "nothing usable",
+    // whatever else happened. Otherwise every field it was asked for is one the
+    // note holds: passed over in the plan, or refused at write time by
+    // update_if_empty because the user's value reached the file before the
+    // metadata cache (#390).
     const reason =
-      updates.length === 0 && unchanged.length > 0
+      missing.length === 0 && (unchanged.length > 0 || updates.length > 0)
         ? "unchanged"
         : "nothing_written";
     return { kind: "skipped", file, reason };
@@ -389,56 +393,64 @@ interface FieldUpdate {
   policy: WritePolicy;
 }
 
-// What a run would write, and the fields passed over because the note already
-// holds the answer. Decided whole before any write, so a dry run can report it
-// and a real run writes exactly this.
+// Each field the run was asked to write, sorted into exactly one of: what to
+// write; `unchanged`, the note already holds it; `missing`, the model gave no
+// usable answer for it. Decided whole before any write, so a dry run can
+// report it and a real run writes exactly this.
+//
+// Two notes go into it. The snapshot from before the call says which fields
+// the run was asked to write: a populated `preserve` field, or a choice field
+// holding a value off its list, was never in play, and leaving it alone means
+// not opening the file at all, since processFrontMatter writes back on every
+// call whether or not the callback changed anything (#185). The live note,
+// after the call, says what is still worth writing: not a value it already
+// holds (#372), and not a field the user filled while the call ran, which
+// willWrite on it now keeps — under either policy for an off-list choice value
+// (#390). Both are `unchanged`, the note's values kept, whether or not the
+// model answered the field.
+interface Plan {
+  updates: FieldUpdate[];
+  unchanged: MetadataField[];
+  missing: MetadataField[];
+}
+
 function planUpdates(
   metadata: FieldValues,
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
   live: Record<string, unknown>,
-): { updates: FieldUpdate[]; unchanged: MetadataField[] } {
-  const updates: FieldUpdate[] = [];
-  // Every update is guarded on the same set that built the tool schema, so a
+): Plan {
+  const plan: Plan = { updates: [], unchanged: [], missing: [] };
+  // Every field is guarded on the same set that built the tool schema, so a
   // disabled field is never written and its existing value is left as it is —
   // not deleted (#305).
   const fields = enabledFields(settings);
 
   for (const field of METADATA_FIELDS) {
-    if (!fields.has(field)) continue;
+    if (!fields.has(field) || !willWrite(field, settings, frontMatter)) {
+      continue;
+    }
+    const fieldName = settings[FIELDS[field].nameKey];
     const value = writableValue(field, metadata[field]);
-    if (value === "") continue;
-    updates.push({
-      field,
-      fieldName: settings[FIELDS[field].nameKey],
-      value,
-      policy: settings[FIELDS[field].policyKey],
-    });
+    if (
+      !willWrite(field, settings, live) ||
+      (value !== "" && live[fieldName] === value)
+    ) {
+      plan.unchanged.push(field);
+    } else if (value === "") {
+      // A choice field that may answer none has answered; one that must is
+      // reported as unanswered instead (#322).
+      if (!choiceOf(field)) plan.missing.push(field);
+    } else {
+      plan.updates.push({
+        field,
+        fieldName,
+        value,
+        policy: settings[FIELDS[field].policyKey],
+      });
+    }
   }
-
-  // willWrite decides: a populated `preserve` field, or a choice field holding
-  // a value off its list, is left alone — and left alone means not opening
-  // the file at all. processFrontMatter serializes and writes back
-  // on every call regardless of whether the callback mutated anything, so
-  // calling it here cost an mtime bump, a vault modify event and disk I/O per
-  // skipped field, per file (#185).
-  //
-  // A value the note already holds is left alone the same way: under
-  // `regenerate`, writing it changes nothing but the file's mtime (#372).
-  const writable = updates.filter((u) =>
-    willWrite(u.field, settings, frontMatter),
-  );
-  // The live note, after the call, decides what is still worth writing: not a
-  // value it already holds (#372), and not a field the user filled while the
-  // call ran, which willWrite on the note now keeps (#390). Both are fields the
-  // note already holds, so both are `unchanged`, never a write the model
-  // failed to supply.
-  const needed = (u: FieldUpdate) =>
-    willWrite(u.field, settings, live) && live[u.fieldName] !== u.value;
-  return {
-    updates: writable.filter(needed),
-    unchanged: writable.filter((u) => !needed(u)).map((u) => u.field),
-  };
+  return plan;
 }
 
 // The fields that must name a value, would have been written, and did not get

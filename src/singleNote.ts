@@ -101,7 +101,7 @@ function skipNotice(reason: SkipReason): string {
       // say so rather than sharing the quiet "nothing to do" wording.
       return "The model returned nothing usable, so nothing was written. The request was still billed.";
     case "unchanged":
-      return "The note already holds these fields, so nothing was written. The request was still billed.";
+      return "The note's values were kept, so nothing was written. The request was still billed.";
   }
 }
 

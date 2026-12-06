@@ -567,6 +567,107 @@ describe("concurrent edits during the API call (#178)", () => {
     });
   });
 
+  test("a preserve write refused at write time is unchanged, not nothing usable (#390)", async () => {
+    // The metadata cache lags the editor: the plan sees the field empty, the
+    // write-time re-check sees the user's value and refuses.
+    const { app, fm } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockResolvedValueOnce(toolUseResponse({ title: "Model Title" }));
+    const fileManager = app.fileManager as unknown as {
+      processFrontMatter: (
+        f: unknown,
+        fn: (fm: Record<string, unknown>) => void,
+      ) => Promise<void>;
+    };
+    const original = fileManager.processFrontMatter.bind(fileManager);
+    fileManager.processFrontMatter = async (f, fn) => {
+      fm.title = "typed, not yet in the cache";
+      return original(f, fn);
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableDescription: false, titlePolicy: "preserve" }),
+    );
+
+    expect(fm.title).toBe("typed, not yet in the cache");
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("a blank answer beside a kept field is nothing usable, not unchanged (#390)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { description: "", title: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.title = "typed during the call";
+      return toolUseResponse({ description: "", title: "Model Title" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        descriptionPolicy: "regenerate",
+        titlePolicy: "preserve",
+      }),
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "nothing_written",
+    });
+  });
+
+  test("a field filled during the call is kept whether or not the model answered it (#390)", async () => {
+    const { app, fm } = makeApp({
+      frontmatter: { title: "" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.title = "typed during the call";
+      return toolUseResponse({ title: "" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ enableDescription: false, titlePolicy: "preserve" }),
+    );
+
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
+  test("regenerate keeps an off-list kind typed during the call (#390)", async () => {
+    // A choice field never replaces a value off its list, under either
+    // policy; the note after the call is what that rule reads.
+    const { app, fm } = makeApp({
+      frontmatter: { kind: "log" },
+      snapshotCache: true,
+    });
+    mockCreate.mockImplementationOnce(async () => {
+      fm.kind = "journal";
+      return toolUseResponse({ kind: "writing" });
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({
+        enableDescription: false,
+        enableTitle: false,
+        enableKind: true,
+        kindPolicy: "regenerate",
+      }),
+    );
+
+    expect(fm.kind).toBe("journal");
+    expect(result).toMatchObject({ kind: "skipped", reason: "unchanged" });
+  });
+
   test("regenerate still writes a value that differs (#372)", async () => {
     const { app, fm, writes } = makeApp({
       frontmatter: { description: "old", title: "Same" },
