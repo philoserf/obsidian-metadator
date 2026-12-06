@@ -195,9 +195,10 @@ Then the call, under a "Generating metadata..." notice that stays up until it re
 and one notice for the outcome. The command never passes `dryRun`, and the overloads
 on `generateMetadataForFile` (below) make that visible in the type: `result` here can
 only be `changed`, `skipped` or `error`, never a preview. A failure is shown and then
-logged as `generation_failed`. `errorFields` turns whatever was thrown into the
-record's message, name and stack, leaving the last two out for a thrown value that is
-not an `Error`.
+logged as `generation_failed`. Its `errorKind` is the `ClaudeApiError`'s kind, or
+`incomplete` for a run that fell short after the call (below), or `unknown`.
+`errorFields` turns whatever was thrown into the record's message, name and stack,
+leaving the last two out for a thrown value that is not an `Error`.
 
 `src/singleNote.ts` — `runCommand`
 
@@ -217,18 +218,23 @@ not an `Error`.
     event: "generation_failed",
     file: file.path,
     errorKind:
-      result.error instanceof ClaudeApiError ? result.error.kind : "unknown",
+      result.error instanceof ClaudeApiError
+        ? result.error.kind
+        : result.error instanceof IncompleteRunError
+          ? "incomplete"
+          : "unknown",
     ...errorFields(result.error),
   });
 }
 ```
 
-The skip reasons are a closed union, and `skipNotice` returns a sentence for every one
-of them, so the compiler catches a new member with no copy. Three of them matter more
-than the others. `nothing_written` and `unchanged` are the skips that follow a
-**billed** call, the first for an answer with nothing usable in it and the second for
-an answer the note already holds, and `locked` is the only one meaning "try again in a
-minute".
+The skip reasons are a closed union of eight, and `skipNotice` returns a sentence for
+every one of them, so the compiler catches a new member with no copy. Four of them
+matter more than the others. `nothing_written`, `unchanged` and `cancelled_after_call`
+are the skips that follow a **billed** call: the first for an answer in which a field
+came back blank, the second for a run in which nothing needed writing, and the third
+for a run stopped after the call and before anything was written. `locked` is the only
+one meaning "try again in a minute".
 
 `src/singleNote.ts` — `skipNotice`
 
@@ -243,34 +249,90 @@ function skipNotice(reason: SkipReason): string {
       return "Every field is already populated — nothing to generate";
     case "cancelled":
       return "Generation cancelled";
+    case "cancelled_after_call":
+      return "Generation cancelled before anything was written. The request was still billed.";
     case "locked":
       return "Already generating metadata for this note";
     case "nothing_written":
-      // This and "unchanged" are the skips that follow a billed call, so both
-      // say so rather than sharing the quiet "nothing to do" wording.
+      // This, "unchanged" and "cancelled_after_call" are the skips that follow
+      // a billed call, so each says so rather than sharing the quiet "nothing
+      // to do" wording.
       return "The model returned nothing usable, so nothing was written. The request was still billed.";
     case "unchanged":
-      return "The model's answer is what the note already holds, so nothing was written. The request was still billed.";
+      return "Nothing needed writing, so the note is unchanged. The request was still billed.";
   }
 }
 ```
 
-An error is rendered from its type, never from the prose in `reason`. `notifyError`
-checks the two errors that follow a billed call and may come with fields already
-written, a failed frontmatter write and a `kind` the model could not name, before the
-`ClaudeApiError` kinds. Either would otherwise fall to the bottom case and be called an
-"Unexpected error", the wording reserved for an unknown API failure, which sends the
-user to check an API key that is fine.
+An error is rendered from its type, never from the prose in `reason`. A billed run that
+did not write every field it was asked to ends in one error, `IncompleteRunError` from
+`errors.ts`, and `notifyError` checks for it before the `ClaudeApiError` kinds. It
+would otherwise fall to the bottom case and be called an "Unexpected error", the
+wording reserved for an unknown API failure, which sends the user to check an API key
+that is fine.
+
+The error carries each reason the run fell short as a list of the note's own field
+names: `failed` for writes that threw (with the first one's error as `failure`),
+`unreached` for fields a cancel kept from being attempted, and `unanswered` for fields
+that must name a listed value and did not. `written` says whether any other field was
+written. The three reasons are independent and can arrive together, a write that throws
+and a cancel that then leaves later fields unreached, beside an unanswered `kind`, so
+they share one carrier rather than one class each, which made the result pick one and
+the notice drop the rest (#395).
+
+`src/errors.ts` — `Shortfall`
+
+```ts
+export interface Shortfall {
+  // Writes that threw, and the first one's error.
+  failed: string[];
+  failure?: unknown;
+  // Fields a cancel kept from being attempted.
+  unreached: string[];
+  // Fields that must name a listed value (kind, #322) and did not.
+  unanswered: string[];
+  // Whether any other field was written.
+  written: boolean;
+}
+```
+
+`shortfallNotice` turns it into one sentence per reason, then says whether other fields
+were written, and always ends by saying the request was billed, since every shortfall
+follows a billed call.
+
+`src/singleNote.ts` — `shortfallNotice`
+
+```ts
+function shortfallNotice(e: IncompleteRunError): string {
+  const sentences: string[] = [];
+  if (e.failed.length > 0) {
+    sentences.push(
+      `Could not write ${e.failed.join(", ")} to this note's frontmatter: ${sentence(errorMessage(e.failure))}`,
+    );
+  }
+  if (e.unreached.length > 0) {
+    sentences.push(
+      `Cancelled before ${e.unreached.join(", ")} ${were(e.unreached)} written.`,
+    );
+  }
+  if (e.unanswered.length > 0) {
+    const fields = e.unanswered.join(", ");
+    sentences.push(
+      `The model named no ${fields} from your list, so ${fields} ${were(e.unanswered)} not written. Run it again or set it by hand.`,
+    );
+  }
+  if (e.written) sentences.push("Other fields were written.");
+  // Every shortfall follows a billed call.
+  sentences.push("The request was still billed.");
+  return sentences.join(" ");
+}
+```
 
 `src/singleNote.ts` — `notifyError`
 
 ```ts
-  if (error instanceof UnansweredChoiceError) {
-    const fields = error.fields.join(", ");
-    new Notice(
-      `The model named no ${fields} from your list, so ${fields} was not written; any other fields were. Run it again or set it by hand.`,
-      8000,
-    );
+  if (error instanceof IncompleteRunError) {
+    new Notice(shortfallNotice(error), 8000);
     return;
   }
 ```
@@ -459,11 +521,14 @@ Inside the `try`, a `dry-run` flag, which arrives as the string `"true"`, takes 
 branch and a real run the other, and the two print differently on purpose. A preview,
 `{status: "preview", file, ...}`, carries only the fields a run would write, with the
 values it would write; a field that is off, or preserved and already populated, is
-absent, as is a choice field that came back with none. A field whose answer the note
-already holds is absent too, and named instead in `unchanged`. When `kind` would have
-been written and came back without a listed value, the preview adds
-`unanswered: ["kind"]`, the same news a real run would report as an error. The call is
-still made and billed. Nothing is written, so there is nothing on disk to read back.
+absent, as is a choice field that came back with none. A field the run would keep is
+absent too, and named instead in `unchanged`: the note already holds the answer, or a
+preserve field was filled while the call ran. A free-text field the model left blank is
+named in `missing`, the news that would make a real run `nothing_written`. When `kind`
+would have been written and came back without a listed value, the preview adds
+`unanswered: ["kind"]`, the same news a real run would report as an error. Each list
+appears only when it has something in it. The call is still made and billed. Nothing is
+written, so there is nothing on disk to read back.
 
 `src/cli.ts` — `runCliGenerate`
 
@@ -473,6 +538,7 @@ still made and billed. Nothing is written, so there is nothing on disk to read b
         file: path,
         ...preview.proposed,
         ...(preview.unchanged.length > 0 && { unchanged: preview.unchanged }),
+        ...(preview.missing.length > 0 && { missing: preview.missing }),
         ...(preview.unanswered.length > 0 && {
           unanswered: preview.unanswered,
         }),
@@ -484,7 +550,8 @@ A real run's values are read back from the file, not taken from the pipeline. Un
 cache lags a write that has just landed. The usual read-only route,
 `processFrontMatter` with a callback that changes nothing, is out: it writes back on
 every call (#185). An `error` from a run that reached the note is read back too. An
-unanswered `kind` or a failed write can leave other fields written, and a skill reading
+unanswered `kind`, a failed write or a cancel between writes can leave other fields
+written, and a skill reading
 the output should see them without opening the note. On an `error`, the read-back is a
 courtesy: if it fails, because the note was moved or deleted during the call, the
 output keeps the run's own reason and carries no fields, rather than letting the outer
@@ -657,17 +724,16 @@ Inside the lock the work is three steps: `requestMetadata` makes the call,
 between the second and the third, which is why a preview and a real run cannot
 disagree: a real run writes exactly the list the preview would have printed.
 
-Planning reads the note twice. Whether a field may be written at all is judged on the
-snapshot taken before the call, the one `shouldGenerate` judged. Whether the answer is
-already there is judged on `live`, the note as the cache holds it once the call
-returns, because that is what a write would replace. A field whose answer the note
-already holds is not written, and `planUpdates` names it in `unchanged` instead.
-
-Between planning and writing, `unansweredChoices` (below, with the write) names any
-field that must answer, would have been written, and came back without a listed value:
-today only `kind`. It reads `live` too, rather than the snapshot, so a kind typed by
-hand during the request is not reported as missing. A dry run hands both lists back
-beside its preview.
+Planning reads the note twice. Whether a field is in play at all is judged on the
+snapshot taken before the call, the one `shouldGenerate` judged. What happens to a field
+in play is judged on `live`, the note as the cache holds it once the call returns,
+because that is what a write would replace. `planUpdates` (below, with the write) sorts
+every field the run was asked to write into one of four lists: `updates`, what to
+write; `unchanged`, kept because the note already holds the answer or because a
+preserve field was filled while the call ran; `missing`, a free-text field the model
+left blank; and `unanswered`, a field that must name a listed value and did not, today
+only `kind`. A choice field that may answer none and did is in none of them. A dry run
+hands the last three back beside its preview.
 
 `src/metadata.ts` — `generateMetadataForFile`
 
@@ -680,38 +746,48 @@ beside its preview.
       opts.signal,
     );
     if (opts.signal?.aborted) {
-      return { kind: "skipped", file, reason: "nothing_written" };
+      return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
-    // The note as it is now, not the snapshot. A kind set by hand during the
-    // call means there is nothing to report, and a field edited during the
-    // call no longer holds the answer, so it is not unchanged.
+    ...
     const live = cachedFrontMatter(app, file);
-    const { updates, unchanged } = planUpdates(
+    const { updates, unchanged, missing, unanswered } = planUpdates(
       metadata,
       settings,
       frontMatter,
       live,
     );
-    const unanswered = unansweredChoices(metadata, settings, live);
     if (opts.dryRun) {
       const proposed: FieldValues = {};
       for (const u of updates) proposed[u.field] = u.value;
-      return { kind: "preview", file, proposed, unchanged, unanswered };
+      return {
+        kind: "preview",
+        file,
+        proposed,
+        unchanged,
+        missing,
+        unanswered,
+      };
     }
 ```
 
-An abort that lands after the response arrives is reported as `nothing_written`, not
-`cancelled`: the call was billed, and `nothing_written`'s sentence says so.
+An abort that lands after the response arrives is reported as `cancelled_after_call`,
+not `cancelled`: the call was billed, and that reason's sentence says so.
 
-A real run writes, then checks what happened in order. A write that threw is the
-error, as a `FrontmatterWriteError`, and an unanswered field rides along in its
-`reason`. Otherwise an unanswered field is the error, carrying
-`UnansweredChoiceError`; everything else was written first, so the call's other fields
-are not thrown away. Otherwise a run that changed the note is `changed`. One that
-changed nothing is `unchanged` when the plan was empty and at least one answer was
-already in the note, and `nothing_written` in any other case. An answer dropped before
-planning, blank or off its list, does not stop the first: a run whose only usable answer
-matched the note is `unchanged` even if another field came back empty.
+A real run writes, and `writeUpdates` reports a `WriteOutcome`: whether the note
+`changed`, the `failures` (each a field and the error its write threw), and the fields
+an abort left `unreached`. Every field the run was asked to write now has one ending:
+written, kept, blank, a valid none, unanswered, or not reached. The outcome is checked
+in order.
+
+A run stopped before any write landed, with no failure and no unanswered field beside
+it, is `cancelled_after_call` again: the note is as it was, and only the billed call is
+news. Anything else short of every field is an error, one `IncompleteRunError`
+carrying every reason at once (see The single-note path), with the unanswered fields
+under the note's own names for them. Otherwise a run that changed the note is
+`changed`. A run that reached every field and changed none is `nothing_written` when
+any free-text answer came back blank, and `unchanged` when every field was kept or
+answered none. One blank field makes the answer "nothing usable", whatever the others
+did.
 
 `src/metadata.ts` — `generateMetadataForFile`
 
@@ -719,26 +795,38 @@ matched the note is `unchanged` even if another field came back empty.
     const outcome = await writeUpdates(
       app,
       file,
+      settings,
       updates,
       requestId,
       opts.signal,
     );
-    const partial = outcome.changed ? " (other fields were written)" : "";
-    const unansweredError =
-      unanswered.length > 0 ? new UnansweredChoiceError(unanswered) : undefined;
-    if (outcome.failures.length > 0) {
-      ...
+    ...
+    if (
+      !outcome.changed &&
+      outcome.unreached.length > 0 &&
+      outcome.failures.length === 0 &&
+      unanswered.length === 0
+    ) {
+      return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
-    if (unansweredError) {
-      ...
+    ...
+    if (
+      outcome.failures.length > 0 ||
+      outcome.unreached.length > 0 ||
+      unanswered.length > 0
+    ) {
+      const error = new IncompleteRunError({
+        failed: outcome.failures.map((f) => f.field),
+        ...(outcome.failures[0] && { failure: outcome.failures[0].error }),
+        unreached: outcome.unreached,
+        unanswered: unanswered.map((f) => settings[FIELDS[f].nameKey]),
+        written: outcome.changed,
+      });
+      return { kind: "error", file, reason: error.message, error };
     }
     if (outcome.changed) return { kind: "changed", file };
-    // Planned nothing because every answer was already there: the model did
-    // its job, so this is not "nothing usable".
-    const reason =
-      updates.length === 0 && unchanged.length > 0
-        ? "unchanged"
-        : "nothing_written";
+    ...
+    const reason = missing.length > 0 ? "nothing_written" : "unchanged";
     return { kind: "skipped", file, reason };
 ```
 
@@ -769,10 +857,13 @@ value into prose calls it.
 
 `shouldGenerate` decides whether to spend money at all. The question is whether _any_
 enabled field would write, and `willWrite` answers it for one field. It is the one
-answer to that question: `planUpdates` filters on it, and so does the unanswered check,
-so the decision to call and the decision to write cannot disagree. `planUpdates` also
-passes over a value the note already holds, which only the answer can show; that is
-reported as `unchanged`, not as a disagreement. `willWrite` reads each field's
+answer to that question, asked three times: here before the call, by `planUpdates`
+after it (of the snapshot, then of the live note), and by `writeField` inside
+`processFrontMatter`, of the note as it is at write time. So the decision to call, the
+plan, the unanswered fields and the write cannot disagree. `planUpdates` also passes
+over a value the note already holds, which only the answer can show, and keeps a
+preserve field filled during the call; both are reported as `unchanged`, not as a
+disagreement. `willWrite` reads each field's
 frontmatter name and policy through the field's descriptor, `FIELDS[field].nameKey` and
 `FIELDS[field].policyKey`, each the key of a setting. A disabled field never writes, so
 with every field off `shouldGenerate` is false for every note, the backstop behind the
@@ -922,8 +1013,8 @@ Readers take what they need straight from the descriptor, as `willWrite` does ab
 settings tab and the field-name check name them.
 
 A reader that needs the choice part asks `choiceOf`, which returns it, or `undefined`
-for a free-text field. `requiresChoice` is the question the schema, the prompt and the
-unanswered check ask of it, and `choiceValues` reads a choice field's configured list,
+for a free-text field. `requiresChoice` is the question the schema, the prompt and
+`planUpdates`, sorting out the unanswered fields, ask of it, and `choiceValues` reads a choice field's configured list,
 again `undefined` for free text.
 
 `src/settings.ts` — `choiceOf, requiresChoice`
@@ -957,8 +1048,8 @@ export function anyFieldEnabled(settings: FieldToggles): boolean {
 }
 ```
 
-"Empty" has one definition, shared with the write-time re-check, because the two
-must agree. It is deliberately not a falsiness check: `0` and `false` are present,
+"Empty" has one definition, read through `willWrite` both when deciding to write and
+at write time, because the two must agree. It is deliberately not a falsiness check: `0` and `false` are present,
 meaningful frontmatter values. It still treats an empty list as empty, because a
 hand-typed description can be one.
 
@@ -1382,8 +1473,8 @@ Every guard judges the value that would **actually be written**, not the raw fie
 A model returning `"   "` passes validation, which checks only for a string, and
 `stripSurroundingQuotes` can empty a title outright. Each once produced a blank write
 reported as success. `writableValue` is that judgment, per field, and an empty result
-means no update. A choice field that came back as none reaches here as `undefined`,
-because validation dropped it, so it too writes nothing.
+is never an update. A choice field that came back as none, or off its list, reaches
+here as `undefined`, because validation dropped it, so it too writes nothing.
 
 `src/metadata.ts` — `writableValue`
 
@@ -1395,10 +1486,32 @@ function writableValue(field: MetadataField, raw: string | undefined): string {
 }
 ```
 
-Every update is also guarded on the same `enabledFields` set that built the tool
-schema. A disabled field is never written, and a value the note already holds for it
-is left as it is, not deleted. Each update reads its frontmatter name and policy from
-the field's descriptor.
+`planUpdates` sorts each field the run was asked to write into at most one of four
+lists, `updates`, `unchanged`, `missing` and `unanswered`, and the plan is decided
+whole before any write, so a dry run can report it and a real run writes exactly this.
+
+Two gates come first, each the same `willWrite` question. A field passes the first when
+it is enabled, guarded on the same `enabledFields` set that built the tool schema, and
+`willWrite` says yes of the pre-call snapshot, the answer `shouldGenerate` used to
+decide the call was worth making. A disabled field, a populated field under
+`preserve`, and a choice value off its list under either policy are never in play, so
+the file is not opened for them at all: `processFrontMatter` writes back on every call
+whether or not the callback changed anything (#185). A disabled field's existing value
+is left as it is, not deleted.
+
+A field in play then meets the live note. If `willWrite` now says no of it, the user
+filled a preserve field (or set an off-list choice value) while the call ran, and the
+field is kept. If the note already holds the answer, writing it would change nothing
+but the file's modification time (#372), and the field is kept too. Both go into
+`unchanged`, whether or not the model answered the field.
+
+Only past both gates is an empty answer news. A field that must name a value and did
+not is `unanswered` (#322); a free-text field left blank is `missing`; a choice field
+that may answer none, and did, is in no list. Deciding `unanswered` here, past the
+same two gates, means a field the run was never going to write cannot be reported
+unanswered (#394): a `kind` that is preserved and already set would not have been
+written whatever came back, so its answer does not matter. Everything else is an
+update.
 
 `src/metadata.ts` — `planUpdates`
 
@@ -1408,142 +1521,136 @@ function planUpdates(
   settings: MetadataConfig,
   frontMatter: Record<string, unknown>,
   live: Record<string, unknown>,
-): { updates: FieldUpdate[]; unchanged: MetadataField[] } {
-  const updates: FieldUpdate[] = [];
+): Plan {
   ...
   const fields = enabledFields(settings);
 
   for (const field of METADATA_FIELDS) {
-    if (!fields.has(field)) continue;
+    if (!fields.has(field) || !willWrite(field, settings, frontMatter)) {
+      continue;
+    }
+    const fieldName = settings[FIELDS[field].nameKey];
     const value = writableValue(field, metadata[field]);
-    if (value === "") continue;
-    updates.push({
-      field,
-      fieldName: settings[FIELDS[field].nameKey],
-      value,
-      policy: settings[FIELDS[field].policyKey],
-    });
+    if (
+      !willWrite(field, settings, live) ||
+      (value !== "" && live[fieldName] === value)
+    ) {
+      plan.unchanged.push(field);
+    } else if (value === "") {
+      // A choice field that may answer none has answered; one that must has
+      // not (#322).
+      if (requiresChoice(field)) plan.unanswered.push(field);
+      else if (!choiceOf(field)) plan.missing.push(field);
+    } else {
+      plan.updates.push({
+        field,
+        fieldName,
+        value,
+      });
+    }
   }
-```
-
-Then the plan keeps only what `willWrite` says would be written, judged on the
-pre-call snapshot, the same answer `shouldGenerate` used to decide the call was worth
-making. A populated field under `preserve`, and a choice value off its list under
-either policy, are filtered out, so the file is not opened for them at all:
-`processFrontMatter` writes back on every call whether or not the callback changed
-anything (#185).
-
-Of what is left, a value the note already holds is set aside the same way, since under
-`regenerate` writing it would change nothing but the file's modification time (#372).
-That comparison is made against `live`, the note after the call, because that is what a
-write would replace. The fields set aside come back as `unchanged`.
-
-`src/metadata.ts` — `planUpdates`
-
-```ts
-  // A value the note already holds is left alone the same way: under
-  // `regenerate`, writing it changes nothing but the file's mtime (#372).
-  const writable = updates.filter((u) =>
-    willWrite(u.field, settings, frontMatter),
-  );
-  // Equality against the live note: what the write would actually replace.
-  return {
-    updates: writable.filter((u) => live[u.fieldName] !== u.value),
-    unchanged: writable
-      .filter((u) => live[u.fieldName] === u.value)
-      .map((u) => u.field),
-  };
+  return plan;
 }
 ```
 
 Each update carries `field`, the plugin's own name for it, beside `fieldName`, the
-frontmatter key the user configured. The preview and `unchanged` are keyed by `field`,
-so a skill reading `dry-run` output sees `title`, `description`, `eyebrow` and `kind`
-whatever the note calls them.
+frontmatter key the user configured. The preview and its lists are keyed by `field`, so
+a skill reading `dry-run` output sees `title`, `description`, `eyebrow` and `kind`
+whatever the note calls them. An update carries no policy: the write asks `willWrite`
+again, under the field's own policy.
 
-The unanswered check is the plan's complement. It asks the same `willWrite` question,
-of the live note, about the fields the plan could not include because the model gave no
-listed value, and keeps those that must answer. A `kind` that is preserved and already
-set would not have been written whatever came back, so its answer does not matter and
-is not reported.
+`writeUpdates` writes the updates in order and checks the signal before each one. An
+abort between writes stops the loop, and the fields it never attempted come back as
+`unreached`. A write that throws is logged as `frontmatter_write_failed`, under the
+call's `requestId`, and recorded in `failures` rather than stopping the run.
 
-`src/metadata.ts` — `unansweredChoices`
+`src/metadata.ts` — `writeUpdates`
 
 ```ts
-function unansweredChoices(
-  metadata: FieldValues,
-  settings: MetadataConfig,
-  frontMatter: Record<string, unknown>,
-): MetadataField[] {
-  const fields = enabledFields(settings);
-  return METADATA_FIELDS.filter(
-    (field) =>
-      fields.has(field) &&
-      requiresChoice(field) &&
-      metadata[field] === undefined &&
-      willWrite(field, settings, frontMatter),
-  );
+for (const [i, u] of updates.entries()) {
+  if (signal?.aborted) {
+    const unreached = updates.slice(i).map((v) => v.fieldName);
+    return { changed: hasChanges, unreached, failures };
+  }
+  if (await writeField(u)) hasChanges = true;
 }
+
+return { changed: hasChanges, unreached: [], failures };
 ```
 
-`writeUpdates` maps each policy to one of two write methods. Every write is a single
-string value.
+Each write hands `updateFrontMatter` a predicate: `willWrite` for this field, asked of
+the frontmatter as it is at write time. The plan came from the metadata cache, which
+lags the editor, so a preserve field or an off-list choice value typed during the call
+can reach the file before it reaches the cache. Asking again inside
+`processFrontMatter` keeps it, under either policy (#393). A refused write still goes
+through `processFrontMatter`, which saves the file; `planUpdates` has already passed
+over every field the cache shows it would refuse, so this costs a save only in the
+cache-lag window.
 
 `src/metadata.ts` — `writeUpdates › writeField`
 
 ```ts
   async function writeField(u: FieldUpdate): Promise<boolean> {
     try {
-      return await updateFrontMatter(
-        app,
-        file,
-        u.fieldName,
-        u.value,
-        u.policy === "preserve" ? "update_if_empty" : "update",
+      return await updateFrontMatter(app, file, u.fieldName, u.value, (live) =>
+        willWrite(u.field, settings, live),
       );
 ```
 
-`updateFrontMatter` is the only module that writes to a note. `update_if_empty`
-re-checks emptiness against the live frontmatter inside the callback, so a value the
-user typed during a minute-long request is not clobbered by a decision made before
-they typed it. That is the callback's one branch; past it, both methods write the
-value and report `changed` only when it actually differs.
+`updateFrontMatter` is the only module that writes to a note, and it knows nothing of
+policies or emptiness. Inside the callback it asks `accepts` of the live frontmatter
+and, when that says yes, writes the value, reporting `changed` only when the value
+actually differs. Every write is a single string value.
 
 `src/adapters/frontmatter.ts` — `updateFrontMatter`
 
 ```ts
-    if (method === "update_if_empty" && !isEmptyValue(frontmatter[key])) {
-      return;
-    }
+export async function updateFrontMatter(
+  app: App,
+  file: TFile,
+  key: string,
+  value: string,
+  accepts: (live: Record<string, unknown>) => boolean,
+): Promise<boolean> {
+  let changed = false;
+  await app.fileManager.processFrontMatter(file, (frontmatter) => {
+    if (!accepts(frontmatter)) return;
     changed = frontmatter[key] !== value;
     frontmatter[key] = value;
+  });
+  return changed;
+}
 ```
 
-Transcript of a script run with `bun run` while writing this document; nothing re-runs it:
+Transcript of a script run with `bun run` while writing this document; nothing re-runs
+it. `always` stands for a `regenerate` field, `ifEmpty` for a `preserve` one:
 
 ```ts
 import { updateFrontMatter } from "./src/adapters/frontmatter";
+import { isEmptyValue } from "./src/emptyValue";
 const app = (fm: any) =>
   ({
     fileManager: { processFrontMatter: async (_f: any, cb: any) => cb(fm) },
   }) as any;
-const cases: [string, any, string][] = [
-  ["update", { title: "Old title" }, "New title"],
-  ["update", { title: "Same" }, "Same"],
-  ["update_if_empty", { title: "Kept" }, "Ignored"],
-  ["update_if_empty", { title: "  " }, "Written"],
+const always = () => true;
+const ifEmpty = (live: Record<string, unknown>) => isEmptyValue(live.title);
+const cases: [string, any, any, string][] = [
+  ["always", always, { title: "Old title" }, "New title"],
+  ["always", always, { title: "Same" }, "Same"],
+  ["ifEmpty", ifEmpty, { title: "Kept" }, "Ignored"],
+  ["ifEmpty", ifEmpty, { title: "  " }, "Written"],
 ];
-for (const [method, start, value] of cases) {
+for (const [name, accepts, start, value] of cases) {
   const fm: any = { ...start };
   const changed = await updateFrontMatter(
     app(fm),
     {} as any,
     "title",
     value,
-    method as any,
+    accepts,
   );
   console.log(
-    method.padEnd(16),
+    name.padEnd(8),
     JSON.stringify(start.title).padEnd(12),
     "->",
     JSON.stringify(fm.title).padEnd(12),
@@ -1553,10 +1660,10 @@ for (const [method, start, value] of cases) {
 ```
 
 ```text
-update           "Old title"  -> "New title"  changed=true
-update           "Same"       -> "Same"       changed=false
-update_if_empty  "Kept"       -> "Kept"       changed=false
-update_if_empty  "  "         -> "Written"    changed=true
+always   "Old title"  -> "New title"  changed=true
+always   "Same"       -> "Same"       changed=false
+ifEmpty  "Kept"       -> "Kept"       changed=false
+ifEmpty  "  "         -> "Written"    changed=true
 ```
 
 ## Settings
@@ -2105,10 +2212,12 @@ that is where the entry points call it, but where the secret's ID comes from, th
 settings tab, waits for the Settings section. The key has two lifetimes, persisted as
 a name and resolved as a value, and call order meets the second first.
 
-**The unanswered check is used before it is shown.** `generateMetadataForFile` computes
-the unanswered fields between planning and writing, so call order meets them there. But
-the check is `willWrite` asked of the fields the plan left out, and it reads only once
-both `willWrite` and `planUpdates` are on the page, so it waits for the write section.
+**The plan's four lists are used before they are shown.** `generateMetadataForFile`
+destructures `updates`, `unchanged`, `missing` and `unanswered` and decides the run's
+outcome from them, so call order meets them there. But each list is a pair of
+`willWrite` answers, on the snapshot and on the live note, and reads only once both
+`willWrite` and `planUpdates` are on the page, so the sorting waits for the write
+section.
 
 ## Build and release
 
