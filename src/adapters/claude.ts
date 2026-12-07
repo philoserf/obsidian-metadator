@@ -213,33 +213,35 @@ export function buildToolSchema(
 
 function classifyError(error: unknown): ClaudeApiError {
   const classified = classifyKind(error);
-  // A connection failure or an unknown throw is not a reply; every status
-  // error is (#401).
+  // A reply is what carries an HTTP status: every status error does, and a
+  // connection failure, a status-less APIError or an unknown throw does not
+  // (#401).
   classified.responded =
-    classified.kind !== "connection" && classified.kind !== "unknown";
+    error instanceof Error &&
+    typeof (error as { status?: unknown }).status === "number";
   return classified;
 }
 
 function classifyKind(error: unknown): ClaudeApiError {
   if (error instanceof Anthropic.AuthenticationError) {
-    return new ClaudeApiError("auth", error.message);
+    return new ClaudeApiError("auth", error.message, error);
   }
   if (error instanceof Anthropic.RateLimitError) {
-    return new ClaudeApiError("rate_limit", error.message);
+    return new ClaudeApiError("rate_limit", error.message, error);
   }
   if (error instanceof Anthropic.InternalServerError) {
-    return new ClaudeApiError("overloaded", error.message);
+    return new ClaudeApiError("overloaded", error.message, error);
   }
   // Above the APIError branch on purpose: APIConnectionTimeoutError extends
   // APIConnectionError extends APIError, so the generic branch would swallow
   // both and this kind would be unreachable. One check covers the timeout too.
   if (error instanceof Anthropic.APIConnectionError) {
-    return new ClaudeApiError("connection", error.message);
+    return new ClaudeApiError("connection", error.message, error);
   }
   if (error instanceof Anthropic.APIError) {
-    return new ClaudeApiError("api", error.message);
+    return new ClaudeApiError("api", error.message, error);
   }
-  return new ClaudeApiError("unknown", errorMessage(error));
+  return new ClaudeApiError("unknown", errorMessage(error), error);
 }
 
 // The model's answer as FieldValues. A free-text field is present exactly when

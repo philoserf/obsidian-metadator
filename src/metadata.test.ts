@@ -7,10 +7,18 @@ import { DEFAULT_SETTINGS, type MetadataConfig } from "./settings";
 const mockCreate = mock();
 
 mock.module("@anthropic-ai/sdk", () => {
-  class APIError extends Error {}
+  // Takes the SDK's (status, error, message) and keeps the status, as its
+  // status errors do.
+  class APIError extends Error {
+    status?: number;
+    constructor(status?: unknown, _error?: unknown, message?: unknown) {
+      super(typeof message === "string" ? message : undefined);
+      if (typeof status === "number") this.status = status;
+    }
+  }
   class Anthropic {
     messages = { create: mockCreate };
-    static AuthenticationError = class extends Error {};
+    static AuthenticationError = class extends APIError {};
     static RateLimitError = class extends Error {};
     // A status error, as the SDK has it: an APIError (#401).
     static InternalServerError = class extends APIError {};

@@ -3,11 +3,14 @@ import { DEFAULT_SETTINGS, type MetadataField } from "../settings";
 import type { Effort } from "./claude";
 
 // Mock error classes matching the Anthropic SDK shape
+// A status error carries its HTTP status, as the SDK's do.
 class MockAuthenticationError extends Error {
   override name = "AuthenticationError";
+  status = 401;
 }
 class MockRateLimitError extends Error {
   override name = "RateLimitError";
+  status = 429;
   headers?: { get(name: string): string | null };
   constructor(message?: string, headers?: Record<string, string>) {
     super(message);
@@ -20,6 +23,7 @@ class MockRateLimitError extends Error {
 }
 class MockInternalServerError extends Error {
   override name = "InternalServerError";
+  status = 529;
   headers?: { get(name: string): string | null };
   constructor(message?: string, headers?: Record<string, string>) {
     super(message);
@@ -321,6 +325,9 @@ describe("callClaudeForMetadata", () => {
       [new MockAuthenticationError("bad key"), true],
       [new MockInternalServerError("overloaded"), true],
       [new MockAPIConnectionError("down"), false],
+      // An APIError with a status is a reply; one without is not.
+      [Object.assign(new MockAPIError("bad request"), { status: 400 }), true],
+      [new MockAPIError("parse failure"), false],
     ];
     for (const [thrown, responded] of outcomes) {
       mockCreate.mockRejectedValueOnce(thrown);
@@ -332,6 +339,8 @@ describe("callClaudeForMetadata", () => {
       }
       expect(caught).toBeInstanceOf(ClaudeApiError);
       expect((caught as { responded: boolean }).responded).toBe(responded);
+      // The SDK's error survives as the cause, status and all.
+      expect((caught as Error).cause).toBe(thrown);
     }
   });
 
