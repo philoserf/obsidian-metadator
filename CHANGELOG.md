@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.5.1
+
+A cancel no longer says a request was free when it may have been billed.
+
+### Fixed
+
+- **A cancel after the request was started has its own skip reason, `cancelled_during_call`.** Its notice says the request may have been billed. Before, it read as a plain `cancelled`. A cancel before the request is handed to the SDK is still `cancelled`, and one after the answer is still `cancelled_after_call`. Under a cancel, the cancel is reported, not any error that arrived with it. (#401, #403)
+- **A real cancel is no longer reported as an API error.** The SDK's own abort error was read as an API failure. (#401, #403)
+- **A response without token usage is no longer a failed run.** Usage is read only when debug logging asks for it and the response carries it, so this holds with logging on too. (#403)
+
+### Internal
+
+- `callClaudeForMetadata` takes an `onStart` callback, called as the request is handed to the SDK. Each `ClaudeApiError` keeps the SDK error as its `cause`. (#403)
+- `main.js` grows from 451,810 to 452,283 bytes.
+- `WALKTHROUGH.md` and `CLAUDE.md` are brought current.
+
 ## 5.5.0
 
 A run now reports what happened to each field. A value you type while a run is in progress is kept. A cancelled run says it was billed and names what it never wrote. A run that falls short names every reason at once.

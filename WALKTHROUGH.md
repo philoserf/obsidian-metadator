@@ -840,15 +840,17 @@ did.
 ```
 
 A failure inside the lock is an error, and the lock is released on every path. A cancel
-is decided by `stage`, how far the call got. Before the adapter hands the request to the
-SDK (it calls `onStart` then, and never on an aborted signal), a cancel is `cancelled`.
-After, it is `cancelled_during_call`, which may have been billed: the SDK may still have
-been building the request or waiting to retry, and the notice claims no more than that.
-Whatever the server replied is reported as itself even when a cancel landed beside it: a
-status error, an answer that failed to read, or any failure once the answer is in. The
-adapter hands every abort back as an `AbortError`, the SDK's own `APIUserAbortError`
-included, and marks a reply as a `ClaudeApiError` with `responded` set. Only an abort or
-a transport failure under a cancel is the cancel. `errorMessage` is the one spelling of
+is different: the only thing that aborts a run is the plugin unloading, and under a
+cancel the cancel wins, whatever error arrived with it (#401). It is reported by
+`stage`, how far the call got, through `CANCELLED_AT`. Before the adapter hands the
+request to the SDK (it calls `onStart` then, and never on an aborted signal), a cancel
+is `cancelled`. After, it is `cancelled_during_call`, which may have been billed: the
+SDK may still have been building the request, waiting to retry, or reading a 200's
+body, and the notice claims no more than that. Once the answer is in, it is
+`cancelled_after_call`. The adapter hands every abort back as an `AbortError`, the SDK's
+own `APIUserAbortError` included, so a cancel is never reported as an API error.
+Sorting a real failure from one the cancel caused was tried and dropped: each review
+found another SDK path where the two looked alike. `errorMessage` is the one spelling of
 "an `Error`'s message, or the thrown value as a string", in `errors.ts`, and every
 module that turns a thrown value into prose calls it.
 
@@ -856,19 +858,12 @@ module that turns a thrown value into prose calls it.
 
 ```ts
   } catch (error) {
-    // The adapter hands every abort back as an AbortError, the SDK's own
-    // included, and marks whatever the server replied — a status error, or an
-    // answer that failed to read — as `responded`. A reply, or any failure
-    // once the answer is in, is reported as itself even when a cancel landed
-    // beside it; only an abort or a transport failure under a cancel is the
-    // cancel (#401).
-    const replied =
-      stage === "answered" ||
-      (error instanceof ClaudeApiError && error.responded);
-    if (!replied && (opts.signal?.aborted || isAbortError(error))) {
-      const reason =
-        stage === "started" ? "cancelled_during_call" : "cancelled";
-      return { kind: "skipped", file, reason };
+    // The only thing that aborts a run is the plugin unloading. Under a
+    // cancel the cancel wins, whatever error arrived with it, and is reported
+    // by how far the call got. Sorting a real failure from one the cancel
+    // caused took an SDK path per case and never closed (#401).
+    if (opts.signal?.aborted || isAbortError(error)) {
+      return { kind: "skipped", file, reason: CANCELLED_AT[stage] };
     }
     return {
       kind: "error",
@@ -879,6 +874,16 @@ module that turns a thrown value into prose calls it.
   } finally {
     release(lockPath);
   }
+```
+
+`src/metadata.ts` — `CANCELLED_AT`
+
+```ts
+const CANCELLED_AT = {
+  before: "cancelled",
+  started: "cancelled_during_call",
+  answered: "cancelled_after_call",
+} as const satisfies Record<string, SkipReason>;
 ```
 
 ### Is a call worth making?
@@ -1435,7 +1440,9 @@ that depends on the note, so it leaves the reporting to `metadata.ts`.
 
 Once a response has arrived, and before anything is checked, the adapter reports its
 billed token counts to whoever asked, through `onUsage`. The counts are reported
-first because a response that then fails validation was billed all the same.
+first because a response that then fails validation was billed all the same. They are
+read only for a caller that asked and only when the response carries them, so a
+response without a usage object is not a failed answer.
 `TokenUsage` is the adapter's own type, so the SDK's usage shape stays inside it.
 `requestMetadata` asks only when `debugLogging` is on, and puts the counts on
 `claude_request_completed`, or on `claude_request_failed` when the response arrived but
@@ -1444,10 +1451,12 @@ was refused. The quality check asks every time, to print the median per model.
 `src/adapters/claude.ts` — `callClaudeForMetadata`
 
 ```ts
-  options.onUsage?.({
-    inputTokens: message.usage.input_tokens,
-    outputTokens: message.usage.output_tokens,
-  });
+  if (options.onUsage && message.usage) {
+    options.onUsage({
+      inputTokens: message.usage.input_tokens,
+      outputTokens: message.usage.output_tokens,
+    });
+  }
 ```
 
 A response truncated at the token limit is rejected outright before anything is
