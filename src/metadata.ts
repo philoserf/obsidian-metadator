@@ -327,10 +327,14 @@ export async function generateMetadataForFile(
     // once the answer is in, is reported as itself even when a cancel landed
     // beside it; only an abort or a transport failure under a cancel is the
     // cancel (#401).
+    // Before the request starts, only an abort is a cancel: a note that fails
+    // to read is reported as itself even under one.
     const replied =
       stage === "answered" ||
       (error instanceof ClaudeApiError && error.responded);
-    if (!replied && (opts.signal?.aborted || isAbortError(error))) {
+    const cancelled =
+      isAbortError(error) || (stage === "started" && opts.signal?.aborted);
+    if (!replied && cancelled) {
       const reason =
         stage === "started" ? "cancelled_during_call" : "cancelled";
       return { kind: "skipped", file, reason };

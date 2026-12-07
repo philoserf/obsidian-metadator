@@ -344,6 +344,19 @@ describe("callClaudeForMetadata", () => {
     }
   });
 
+  test("a 200 whose body will not parse is a reply (#401)", async () => {
+    // The SDK passes the body's SyntaxError through unwrapped.
+    mockCreate.mockRejectedValueOnce(new SyntaxError("Unexpected end of JSON"));
+    let caught: unknown;
+    try {
+      await callClaudeForMetadata("s", "u", settings);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(ClaudeApiError);
+    expect((caught as { responded: boolean }).responded).toBe(true);
+  });
+
   test("an answer that fails to read is marked responded, as itself, not rewrapped (#401)", async () => {
     mockCreate.mockResolvedValueOnce({
       stop_reason: "end_turn",

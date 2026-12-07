@@ -19,7 +19,7 @@ mock.module("@anthropic-ai/sdk", () => {
   class Anthropic {
     messages = { create: mockCreate };
     static AuthenticationError = class extends APIError {};
-    static RateLimitError = class extends Error {};
+    static RateLimitError = class extends APIError {};
     // A status error, as the SDK has it: an APIError (#401).
     static InternalServerError = class extends APIError {};
     static APIError = APIError;
@@ -530,6 +530,27 @@ describe("a cancel while the request is in flight (#401)", () => {
       kind: "skipped",
       reason: "cancelled_during_call",
     });
+  });
+
+  test("a note that fails to read is reported as itself, though a cancel landed with it", async () => {
+    const controller = new AbortController();
+    const { app } = makeApp({});
+    const vault = (app as unknown as { vault: Record<string, unknown> }).vault;
+    const read = async () => {
+      controller.abort("plugin_unloaded");
+      throw new Error("file is gone");
+    };
+    vault.read = read;
+    vault.cachedRead = read;
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({ kind: "error", reason: "file is gone" });
   });
 
   test("a cancel while the note is read, before sending, is a plain cancel", async () => {

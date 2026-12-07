@@ -372,6 +372,13 @@ export async function callClaudeForMetadata(
       abort.name = "AbortError";
       throw abort;
     }
+    // A 200 whose body would not parse: the SDK passes the SyntaxError through
+    // unwrapped, and it is a reply all the same (#401).
+    if (error instanceof SyntaxError) {
+      const unreadable = new ClaudeApiError("api", error.message, error);
+      unreadable.responded = true;
+      throw unreadable;
+    }
     throw classifyError(error);
   }
 
