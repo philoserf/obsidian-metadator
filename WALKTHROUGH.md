@@ -228,13 +228,15 @@ leaving the last two out for a thrown value that is not an `Error`.
 }
 ```
 
-The skip reasons are a closed union of eight, and `skipNotice` returns a sentence for
-every one of them, so the compiler catches a new member with no copy. Four of them
+The skip reasons are a closed union of nine, and `skipNotice` returns a sentence for
+every one of them, so the compiler catches a new member with no copy. Five of them
 matter more than the others. `nothing_written`, `unchanged` and `cancelled_after_call`
 are the skips that follow a **billed** call: the first for an answer in which a field
 came back blank, the second for a run in which nothing needed writing, and the third
-for a run stopped after the call and before anything was written. `locked` is the only
-one meaning "try again in a minute".
+for a run stopped after the call and before anything was written.
+`cancelled_during_call` is a cancel after the request went out and before its answer,
+which may have been billed; plain `cancelled` is one before the request was sent.
+`locked` is the only one meaning "try again in a minute".
 
 `src/singleNote.ts` — `skipNotice`
 
@@ -249,6 +251,8 @@ function skipNotice(reason: SkipReason): string {
       return "Every field is already populated — nothing to generate";
     case "cancelled":
       return "Generation cancelled";
+    case "cancelled_during_call":
+      return "Generation cancelled during the request, which may still have been billed.";
     case "cancelled_after_call":
       return "Generation cancelled before anything was written. The request was still billed.";
     case "locked":
@@ -738,12 +742,16 @@ hands the last three back beside its preview.
 `src/metadata.ts` — `generateMetadataForFile`
 
 ```ts
+  let sent = false;
   try {
     const { requestId, metadata } = await requestMetadata(
       app,
       file,
       settings,
       opts.signal,
+      () => {
+        sent = true;
+      },
     );
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
@@ -831,7 +839,11 @@ did.
 ```
 
 Anything thrown inside the lock is an error, unless the run was cancelled, and the lock
-is released on every path. `errorMessage` is the one spelling of "an `Error`'s message,
+is released on every path. A cancel is `cancelled_during_call` once `requestMetadata`
+has called back to say the request went out, and `cancelled` before that. A
+`ClaudeApiError` is never a cancel: the adapter rethrows an abort as it came and wraps
+everything else, so an answer that failed validation is reported as itself even when a
+cancel landed beside it. `errorMessage` is the one spelling of "an `Error`'s message,
 or the thrown value as a string", in `errors.ts`, and every module that turns a thrown
 value into prose calls it.
 
@@ -839,8 +851,16 @@ value into prose calls it.
 
 ```ts
   } catch (error) {
-    if (opts.signal?.aborted || isAbortError(error)) {
-      return { kind: "skipped", file, reason: "cancelled" };
+    // The adapter rethrows an abort as it came and wraps everything else in
+    // ClaudeApiError, so one of those is a real failure — an answer that came
+    // back and failed validation, say — even when a cancel landed beside it,
+    // and it is reported as itself (#401).
+    if (
+      !(error instanceof ClaudeApiError) &&
+      (opts.signal?.aborted || isAbortError(error))
+    ) {
+      const reason = sent ? "cancelled_during_call" : "cancelled";
+      return { kind: "skipped", file, reason };
     }
     return {
       kind: "error",

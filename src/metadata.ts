@@ -316,7 +316,14 @@ export async function generateMetadataForFile(
     const reason = missing.length > 0 ? "nothing_written" : "unchanged";
     return { kind: "skipped", file, reason };
   } catch (error) {
-    if (opts.signal?.aborted || isAbortError(error)) {
+    // The adapter rethrows an abort as it came and wraps everything else in
+    // ClaudeApiError, so one of those is a real failure — an answer that came
+    // back and failed validation, say — even when a cancel landed beside it,
+    // and it is reported as itself (#401).
+    if (
+      !(error instanceof ClaudeApiError) &&
+      (opts.signal?.aborted || isAbortError(error))
+    ) {
       const reason = sent ? "cancelled_during_call" : "cancelled";
       return { kind: "skipped", file, reason };
     }
@@ -368,7 +375,10 @@ async function requestMetadata(
   const startedAt = Date.now();
   let metadata: FieldValues;
   let usage: TokenUsage | undefined;
-  // An already-aborted signal makes the SDK refuse without sending.
+  // An already-aborted signal makes the SDK refuse without sending. Past this
+  // point a cancel is reported as one that may have been billed: a cancel
+  // while the SDK is still building the request is counted too, which "may"
+  // covers.
   if (!signal?.aborted) onSend();
   try {
     metadata = await callClaudeForMetadata(system, userMessage, settings, {

@@ -415,6 +415,24 @@ describe("a cancel while the request is in flight (#401)", () => {
       reason: "cancelled_during_call",
     });
   });
+
+  test("an answer that failed validation is reported, though a cancel landed with it", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      return { stop_reason: "end_turn", content: [] };
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result.kind).toBe("error");
+  });
 });
 
 describe("concurrent edits during the API call (#178)", () => {
