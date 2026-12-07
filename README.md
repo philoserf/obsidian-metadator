@@ -62,7 +62,7 @@ One policy per field, because the fields are kept differently: a description is 
 - **`regenerate`** replaces what is there with what the model returned. An answer the note already holds is not written, so the file is left untouched. A `kind` or `eyebrow` value off its list is never replaced, under either policy, and that too is checked again at write time.
 - **`preserve`** writes only when the field is empty, re-checking at write time so a value typed during the request is not clobbered.
 
-A run that writes nothing says why, and all three of these follow a billed call: `unchanged` when every field was kept or answered none, `nothing_written` when a description or title came back blank, and `cancelled_after_call` when it was cancelled after the call and before any write.
+A run that writes nothing says why, and all three of these follow a billed call: `unchanged` when every field was kept or answered none, `nothing_written` when a description or title came back blank, and `cancelled_after_call` when it was cancelled after the call and before any write. A run cancelled after the request was started and before its answer is `cancelled_during_call`, and may have been billed; one cancelled before the request was started is `cancelled`.
 
 `title` defaults to `preserve` because it is frequently kept in sync by another plugin or relied on by a publisher, where a silent rewrite changes a note's public identity.
 

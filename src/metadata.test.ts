@@ -7,16 +7,27 @@ import { DEFAULT_SETTINGS, type MetadataConfig } from "./settings";
 const mockCreate = mock();
 
 mock.module("@anthropic-ai/sdk", () => {
-  class APIError extends Error {}
+  // Takes the SDK's (status, error, message) and keeps the status, as its
+  // status errors do.
+  class APIError extends Error {
+    status?: number;
+    constructor(status?: unknown, _error?: unknown, message?: unknown) {
+      super(typeof message === "string" ? message : undefined);
+      if (typeof status === "number") this.status = status;
+    }
+  }
   class Anthropic {
     messages = { create: mockCreate };
-    static AuthenticationError = class extends Error {};
-    static RateLimitError = class extends Error {};
-    static InternalServerError = class extends Error {};
+    static AuthenticationError = class extends APIError {};
+    static RateLimitError = class extends APIError {};
+    // A status error, as the SDK has it: an APIError (#401).
+    static InternalServerError = class extends APIError {};
     static APIError = APIError;
     // classifyError checks this before APIError; leaving it undefined makes
     // `instanceof undefined` throw from inside the adapter.
     static APIConnectionError = class extends APIError {};
+    // What the SDK throws on an aborted signal (#401).
+    static APIUserAbortError = class extends APIError {};
   }
   return { default: Anthropic };
 });
@@ -384,6 +395,222 @@ describe("runCommand integration", () => {
     if (result.kind === "skipped") {
       expect(result.reason).toBe("cancelled");
     }
+  });
+});
+
+// The only thing that aborts a run is the plugin unloading. Under a cancel,
+// the cancel wins, reported by how far the call got, whatever error arrived
+// with it (#401).
+describe("a cancel while the request is in flight (#401)", () => {
+  beforeEach(() => {
+    mockCreate.mockClear();
+  });
+
+  test("is reported as possibly billed, not as a plain cancel", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      // The SDK's own abort, as the real client throws it.
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIUserAbortError();
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
+  });
+
+  test("under a cancel, a failure after the answer is the billed cancel", async () => {
+    const controller = new AbortController();
+    let answered = false;
+    mockCreate.mockImplementationOnce(async () => {
+      answered = true;
+      return toolUseResponse({ description: "D", title: "T" });
+    });
+    const { app } = makeApp({});
+    const cache = (app as unknown as { metadataCache: Record<string, unknown> })
+      .metadataCache;
+    const read = cache.getFileCache as (f: unknown) => unknown;
+    // The first read after the answer is where the cancel lands and the read
+    // fails.
+    cache.getFileCache = (f: unknown) => {
+      if (answered) {
+        controller.abort("plugin_unloaded");
+        throw new Error("cache gone");
+      }
+      return read(f);
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_after_call",
+    });
+  });
+
+  test("under a cancel, a server's rejection after the start is the possibly billed cancel", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.AuthenticationError(
+        401,
+        undefined,
+        "bad key",
+        new Headers(),
+      );
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
+  });
+
+  test("a transport failure under a cancel stays a cancel", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIConnectionError({ message: "socket closed" });
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
+  });
+
+  test("under a cancel, a note that fails to read before the start is a plain cancel", async () => {
+    const controller = new AbortController();
+    const { app } = makeApp({});
+    const vault = (app as unknown as { vault: Record<string, unknown> }).vault;
+    const read = async () => {
+      controller.abort("plugin_unloaded");
+      throw new Error("file is gone");
+    };
+    vault.read = read;
+    vault.cachedRead = read;
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({ kind: "skipped", reason: "cancelled" });
+  });
+
+  test("a cancel while the note is read, before sending, is a plain cancel", async () => {
+    const controller = new AbortController();
+    const { app } = makeApp({});
+    const vault = (app as unknown as { vault: Record<string, unknown> }).vault;
+    const read = async () => {
+      controller.abort("plugin_unloaded");
+      return "Some article content for testing.";
+    };
+    vault.read = read;
+    vault.cachedRead = read;
+    // As the SDK does with an already-aborted signal: refuse without sending.
+    mockCreate.mockImplementationOnce(async () => {
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIUserAbortError();
+    });
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({ kind: "skipped", reason: "cancelled" });
+  });
+
+  test("the debug log names a cancel as an abort", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIUserAbortError();
+    });
+    const { app } = makeApp({});
+    const logged: unknown[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => {
+      logged.push(args[1]);
+    };
+    try {
+      await generateMetadataForFile(
+        app,
+        makeFile() as never,
+        makeSettings({ debugLogging: true }),
+        { signal: controller.signal },
+      );
+    } finally {
+      console.log = original;
+    }
+
+    expect(logged).toContainEqual(
+      expect.objectContaining({
+        event: "claude_request_failed",
+        errorKind: "aborted",
+      }),
+    );
+  });
+
+  test("under a cancel, an answer that failed validation is the possibly billed cancel", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      return { stop_reason: "end_turn", content: [] };
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
   });
 });
 

@@ -129,8 +129,8 @@ export type ClaudeErrorKind =
 
 export class ClaudeApiError extends Error {
   readonly kind: ClaudeErrorKind;
-  constructor(kind: ClaudeErrorKind, message: string) {
-    super(message);
+  constructor(kind: ClaudeErrorKind, message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.kind = kind;
     this.name = "ClaudeApiError";
   }
@@ -147,6 +147,9 @@ export interface CallClaudeOptions {
   // Replaces the model family's effort. For compare-models, which measures
   // models at chosen efforts (#342); the plugin never sets it.
   effort?: Effort | undefined;
+  // Called as the request is handed to the SDK: from then a cancel may
+  // already be billed (#401).
+  onStart?: (() => void) | undefined;
 }
 
 export interface TokenUsage {
@@ -204,24 +207,24 @@ export function buildToolSchema(
 
 function classifyError(error: unknown): ClaudeApiError {
   if (error instanceof Anthropic.AuthenticationError) {
-    return new ClaudeApiError("auth", error.message);
+    return new ClaudeApiError("auth", error.message, error);
   }
   if (error instanceof Anthropic.RateLimitError) {
-    return new ClaudeApiError("rate_limit", error.message);
+    return new ClaudeApiError("rate_limit", error.message, error);
   }
   if (error instanceof Anthropic.InternalServerError) {
-    return new ClaudeApiError("overloaded", error.message);
+    return new ClaudeApiError("overloaded", error.message, error);
   }
   // Above the APIError branch on purpose: APIConnectionTimeoutError extends
   // APIConnectionError extends APIError, so the generic branch would swallow
   // both and this kind would be unreachable. One check covers the timeout too.
   if (error instanceof Anthropic.APIConnectionError) {
-    return new ClaudeApiError("connection", error.message);
+    return new ClaudeApiError("connection", error.message, error);
   }
   if (error instanceof Anthropic.APIError) {
-    return new ClaudeApiError("api", error.message);
+    return new ClaudeApiError("api", error.message, error);
   }
-  return new ClaudeApiError("unknown", errorMessage(error));
+  return new ClaudeApiError("unknown", errorMessage(error), error);
 }
 
 // The model's answer as FieldValues. A free-text field is present exactly when
@@ -316,6 +319,11 @@ export async function callClaudeForMetadata(
   const autoToolChoice = family.toolChoice === "auto";
 
   let message: Awaited<ReturnType<typeof anthropic.messages.create>>;
+  // Said as the request is handed to the SDK, never on an aborted signal,
+  // which the SDK refuses without sending (#401). The SDK may still be
+  // building it, or reading a 200's body; "may have been billed" is true of
+  // both.
+  if (!options.signal?.aborted) options.onStart?.();
   try {
     message = await anthropic.messages.create(
       {
@@ -338,13 +346,26 @@ export async function callClaudeForMetadata(
     );
   } catch (error) {
     if (isAbortError(error)) throw error;
+    // On an aborted signal the SDK throws its own APIUserAbortError, an
+    // APIError not named AbortError, which classifyError would wrap as an API
+    // failure. Turned into the AbortError every caller already recognizes
+    // (#401).
+    if (error instanceof Anthropic.APIUserAbortError) {
+      const abort = new Error(error.message, { cause: error });
+      abort.name = "AbortError";
+      throw abort;
+    }
     throw classifyError(error);
   }
 
-  options.onUsage?.({
-    inputTokens: message.usage.input_tokens,
-    outputTokens: message.usage.output_tokens,
-  });
+  // Read only for a caller that wants it, and only when the response carries
+  // it: a missing usage object is no reason to fail an answer.
+  if (options.onUsage && message.usage) {
+    options.onUsage({
+      inputTokens: message.usage.input_tokens,
+      outputTokens: message.usage.output_tokens,
+    });
+  }
 
   // Checked before the content blocks, because a truncated tool call can still
   // parse. validateMetadataInput only asserts the fields are strings, not that
