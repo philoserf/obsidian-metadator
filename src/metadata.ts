@@ -61,7 +61,8 @@ export function stripSurroundingQuotes(str: string): string {
 // #390), "cancelled_during_call" one that may have been billed (a cancel after
 // the request was started, before its answer, #401), and "locked" is the only one
 // that means "try again in a minute"; plain "cancelled" is a cancel before
-// the request was sent. Recovering those distinctions from a sentence meant an exported string constant compared with === , which
+// the request was started. Recovering those distinctions from a sentence
+// meant an exported string constant compared with === , which
 // is a missing case in the union wearing a disguise, and it only ever scaled
 // to the one case someone needed (#234).
 //
@@ -230,8 +231,9 @@ export async function generateMetadataForFile(
   }
 
   // How far the call got, which decides what a cancel means (#401): before
-  // it, free; once started, it may have been billed; once the answer is in,
-  // it was, and a failure past that point is reported as itself.
+  // the request is handed to the SDK, free; once started, it may have been
+  // billed; once the answer is in, it was, and a failure past that point is
+  // reported as itself.
   // Widened on purpose: the callback below moves it, which narrowing can't see.
   let stage = "before" as "before" | "started" | "answered";
   try {
@@ -320,14 +322,15 @@ export async function generateMetadataForFile(
     return { kind: "skipped", file, reason };
   } catch (error) {
     // The adapter hands every abort back as an AbortError, the SDK's own
-    // included, and marks a failure reading an answer that arrived as
-    // `answered`. Once an answer is in, a failure is reported as itself even
-    // when a cancel landed beside it; before that, any failure under a cancel
-    // (a status or transport error the cancel cut short) is the cancel (#401).
-    const answered =
+    // included, and marks whatever the server replied — a status error, or an
+    // answer that failed to read — as `responded`. A reply, or any failure
+    // once the answer is in, is reported as itself even when a cancel landed
+    // beside it; only an abort or a transport failure under a cancel is the
+    // cancel (#401).
+    const replied =
       stage === "answered" ||
-      (error instanceof ClaudeApiError && error.answered);
-    if (!answered && (opts.signal?.aborted || isAbortError(error))) {
+      (error instanceof ClaudeApiError && error.responded);
+    if (!replied && (opts.signal?.aborted || isAbortError(error))) {
       const reason =
         stage === "started" ? "cancelled_during_call" : "cancelled";
       return { kind: "skipped", file, reason };
@@ -348,7 +351,7 @@ async function requestMetadata(
   file: TFile,
   settings: MetadataConfig,
   signal: AbortSignal | undefined,
-  onSend: () => void,
+  onStart: () => void,
 ): Promise<{ requestId: string; metadata: FieldValues }> {
   const requestId = newRequestId();
   // Decided once: the records and the token counts they report go together.
@@ -380,14 +383,12 @@ async function requestMetadata(
   const startedAt = Date.now();
   let metadata: FieldValues;
   let usage: TokenUsage | undefined;
-  // An already-aborted signal makes the SDK refuse without sending. Past this
-  // point the request has been started, which is all a cancel's notice
-  // claims: the SDK may still be building it, or waiting to retry, and the
-  // notice says it "may" have been billed.
-  if (!signal?.aborted) onSend();
   try {
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
       signal,
+      // Once started, the SDK may still be building the request or waiting to
+      // retry; a cancel's notice claims only that it may have been billed.
+      onStart,
       // Only when logging: the counts are for the console, nowhere else.
       ...(logging && {
         onUsage: (u: TokenUsage) => {

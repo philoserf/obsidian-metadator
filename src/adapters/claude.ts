@@ -129,17 +129,13 @@ export type ClaudeErrorKind =
 
 export class ClaudeApiError extends Error {
   readonly kind: ClaudeErrorKind;
-  // Raised after the answer arrived, so the call was billed: reading it
-  // failed, rather than the request (#401).
-  readonly answered: boolean;
-  constructor(
-    kind: ClaudeErrorKind,
-    message: string,
-    opts: { answered?: boolean; cause?: unknown } = {},
-  ) {
-    super(message, "cause" in opts ? { cause: opts.cause } : undefined);
+  // The server replied: a status error, or an answer that failed to read.
+  // What it said is news even when a cancel landed beside it, so the caller
+  // reports it rather than the cancel (#401). Set where that is known.
+  responded = false;
+  constructor(kind: ClaudeErrorKind, message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.kind = kind;
-    this.answered = opts.answered ?? false;
     this.name = "ClaudeApiError";
   }
 }
@@ -155,6 +151,9 @@ export interface CallClaudeOptions {
   // Replaces the model family's effort. For compare-models, which measures
   // models at chosen efforts (#342); the plugin never sets it.
   effort?: Effort | undefined;
+  // Called as the request is handed to the SDK: from then a cancel may
+  // already be billed (#401).
+  onStart?: (() => void) | undefined;
 }
 
 export interface TokenUsage {
@@ -211,6 +210,15 @@ export function buildToolSchema(
 }
 
 function classifyError(error: unknown): ClaudeApiError {
+  const classified = classifyKind(error);
+  // A connection failure or an unknown throw is not a reply; every status
+  // error is (#401).
+  classified.responded =
+    classified.kind !== "connection" && classified.kind !== "unknown";
+  return classified;
+}
+
+function classifyKind(error: unknown): ClaudeApiError {
   if (error instanceof Anthropic.AuthenticationError) {
     return new ClaudeApiError("auth", error.message);
   }
@@ -324,6 +332,9 @@ export async function callClaudeForMetadata(
   const autoToolChoice = family.toolChoice === "auto";
 
   let message: Awaited<ReturnType<typeof anthropic.messages.create>>;
+  // Said as the request is handed to the SDK, never on an aborted signal,
+  // which the SDK refuses without sending (#401).
+  if (!options.signal?.aborted) options.onStart?.();
   try {
     message = await anthropic.messages.create(
       {
@@ -359,16 +370,18 @@ export async function callClaudeForMetadata(
   }
 
   // From here the answer is in hand and billed: any failure reading it is a
-  // ClaudeApiError marked `answered`, the original kept as its cause, so a
-  // cancel that lands beside it cannot hide it (#401).
+  // reply, marked `responded`, so a cancel that lands beside it cannot hide
+  // it. A ClaudeApiError is marked as itself, keeping its name and stack;
+  // anything else is wrapped, keeping it as the cause (#401).
   try {
     return readAnswer(message, fields, settings, options);
   } catch (error) {
-    throw new ClaudeApiError(
-      error instanceof ClaudeApiError ? error.kind : "unknown",
-      errorMessage(error),
-      { answered: true, cause: error },
-    );
+    const read =
+      error instanceof ClaudeApiError
+        ? error
+        : new ClaudeApiError("unknown", errorMessage(error), error);
+    read.responded = true;
+    throw read;
   }
 }
 

@@ -235,7 +235,7 @@ are the skips that follow a **billed** call: the first for an answer in which a 
 came back blank, the second for a run in which nothing needed writing, and the third
 for a run stopped after the call and before anything was written.
 `cancelled_during_call` is a cancel after the request was started and before its answer,
-which may have been billed; plain `cancelled` is one before the request was sent.
+which may have been billed; plain `cancelled` is one before the request was started.
 `locked` is the only one meaning "try again in a minute".
 
 `src/singleNote.ts` — `skipNotice`
@@ -839,32 +839,33 @@ did.
     return { kind: "skipped", file, reason };
 ```
 
-Anything thrown inside the lock is an error, unless the run was cancelled, and the lock
-is released on every path. `stage` records how far the call got. A cancel is
-`cancelled` before `requestMetadata` calls back to say the request was started, and
-`cancelled_during_call` after, which may have been billed: the SDK may still have been
-building the request or waiting to retry, and the notice claims no more than that. Once
-the answer is in, a failure is reported as itself even when a cancel landed beside it,
-since the call was billed. The adapter hands every abort back as an `AbortError`, the
-SDK's own `APIUserAbortError` included, and marks any failure while reading an answer
-that arrived as an `answered` `ClaudeApiError`, keeping the original as its cause. A
-status or transport error under a cancel is the cancel. `errorMessage` is the one spelling of "an `Error`'s message,
-or the thrown value as a string", in `errors.ts`, and every module that turns a thrown
-value into prose calls it.
+A failure inside the lock is an error, and the lock is released on every path. A cancel
+is decided by `stage`, how far the call got. Before the adapter hands the request to the
+SDK (it calls `onStart` then, and never on an aborted signal), a cancel is `cancelled`.
+After, it is `cancelled_during_call`, which may have been billed: the SDK may still have
+been building the request or waiting to retry, and the notice claims no more than that.
+Whatever the server replied is reported as itself even when a cancel landed beside it: a
+status error, an answer that failed to read, or any failure once the answer is in. The
+adapter hands every abort back as an `AbortError`, the SDK's own `APIUserAbortError`
+included, and marks a reply as a `ClaudeApiError` with `responded` set. Only an abort or
+a transport failure under a cancel is the cancel. `errorMessage` is the one spelling of
+"an `Error`'s message, or the thrown value as a string", in `errors.ts`, and every
+module that turns a thrown value into prose calls it.
 
 `src/metadata.ts` — `generateMetadataForFile`
 
 ```ts
   } catch (error) {
     // The adapter hands every abort back as an AbortError, the SDK's own
-    // included, and marks a failure reading an answer that arrived as
-    // `answered`. Once an answer is in, a failure is reported as itself even
-    // when a cancel landed beside it; before that, any failure under a cancel
-    // (a status or transport error the cancel cut short) is the cancel (#401).
-    const answered =
+    // included, and marks whatever the server replied — a status error, or an
+    // answer that failed to read — as `responded`. A reply, or any failure
+    // once the answer is in, is reported as itself even when a cancel landed
+    // beside it; only an abort or a transport failure under a cancel is the
+    // cancel (#401).
+    const replied =
       stage === "answered" ||
-      (error instanceof ClaudeApiError && error.answered);
-    if (!answered && (opts.signal?.aborted || isAbortError(error))) {
+      (error instanceof ClaudeApiError && error.responded);
+    if (!replied && (opts.signal?.aborted || isAbortError(error))) {
       const reason =
         stage === "started" ? "cancelled_during_call" : "cancelled";
       return { kind: "skipped", file, reason };

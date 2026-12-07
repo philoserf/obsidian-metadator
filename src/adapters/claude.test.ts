@@ -296,6 +296,69 @@ describe("callClaudeForMetadata", () => {
     expect(caught).not.toBeInstanceOf(ClaudeApiError);
   });
 
+  test("marks what the server replied, and nothing else, as responded (#401)", async () => {
+    const outcomes: [unknown, boolean][] = [
+      [new MockAuthenticationError("bad key"), true],
+      [new MockInternalServerError("overloaded"), true],
+      [new MockAPIConnectionError("down"), false],
+    ];
+    for (const [thrown, responded] of outcomes) {
+      mockCreate.mockRejectedValueOnce(thrown);
+      let caught: unknown;
+      try {
+        await callClaudeForMetadata("s", "u", settings);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(ClaudeApiError);
+      expect((caught as { responded: boolean }).responded).toBe(responded);
+    }
+  });
+
+  test("an answer that fails to read is marked responded, as itself, not rewrapped (#401)", async () => {
+    mockCreate.mockResolvedValueOnce({
+      stop_reason: "end_turn",
+      content: [],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    let caught: unknown;
+    try {
+      await callClaudeForMetadata("s", "u", settings);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(ClaudeApiError);
+    expect((caught as { responded: boolean }).responded).toBe(true);
+    expect((caught as Error).cause).toBeUndefined();
+  });
+
+  test("says the request started only as it is handed to the SDK, and never on an aborted signal (#401)", async () => {
+    let startedAtCreate: boolean | undefined;
+    let started = false;
+    mockCreate.mockImplementationOnce(async () => {
+      startedAtCreate = started;
+      return toolUseResponse({ description: "d", title: "t" });
+    });
+    await callClaudeForMetadata("s", "u", settings, {
+      onStart: () => {
+        started = true;
+      },
+    });
+    expect(startedAtCreate).toBe(true);
+
+    const controller = new AbortController();
+    controller.abort();
+    let startedAborted = false;
+    mockCreate.mockRejectedValueOnce(new MockAPIUserAbortError("aborted"));
+    await callClaudeForMetadata("s", "u", settings, {
+      signal: controller.signal,
+      onStart: () => {
+        startedAborted = true;
+      },
+    }).catch(() => {});
+    expect(startedAborted).toBe(false);
+  });
+
   test("turns the SDK's own abort into an AbortError, not an API error (#401)", async () => {
     mockCreate.mockRejectedValueOnce(
       new MockAPIUserAbortError("Request was aborted."),

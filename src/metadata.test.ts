@@ -473,17 +473,36 @@ describe("a cancel while the request is in flight (#401)", () => {
     expect(result).toMatchObject({ kind: "error", reason: "cache gone" });
   });
 
-  test("a status error under a cancel stays a cancel", async () => {
+  test("a server's rejection is reported as itself, though a cancel landed with it", async () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {
       controller.abort("plugin_unloaded");
       const { default: Sdk } = await import("@anthropic-ai/sdk");
-      throw new Sdk.InternalServerError(
-        529,
+      throw new Sdk.AuthenticationError(
+        401,
         undefined,
-        "overloaded",
+        "bad key",
         new Headers(),
       );
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result.kind).toBe("error");
+  });
+
+  test("a transport failure under a cancel stays a cancel", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIConnectionError({ message: "socket closed" });
     });
     const { app } = makeApp({});
 
