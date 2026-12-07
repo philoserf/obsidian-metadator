@@ -230,10 +230,7 @@ export async function generateMetadataForFile(
     return { kind: "skipped", file, reason: "locked" };
   }
 
-  // How far the call got, which decides what a cancel means (#401): before
-  // the request is handed to the SDK, free; once started, it may have been
-  // billed; once the answer is in, it was, and a failure past that point is
-  // reported as itself.
+  // How far the call got, which decides what a cancel means (#401).
   // Widened on purpose: the callback below moves it, which narrowing can't see.
   let stage = "before" as "before" | "started" | "answered";
   try {
@@ -321,23 +318,12 @@ export async function generateMetadataForFile(
     const reason = missing.length > 0 ? "nothing_written" : "unchanged";
     return { kind: "skipped", file, reason };
   } catch (error) {
-    // The adapter hands every abort back as an AbortError, the SDK's own
-    // included, and marks whatever the server replied — a status error, or an
-    // answer that failed to read — as `responded`. A reply, or any failure
-    // once the answer is in, is reported as itself even when a cancel landed
-    // beside it; only an abort or a transport failure under a cancel is the
-    // cancel (#401).
-    // Before the request starts, only an abort is a cancel: a note that fails
-    // to read is reported as itself even under one.
-    const replied =
-      stage === "answered" ||
-      (error instanceof ClaudeApiError && error.responded);
-    const cancelled =
-      isAbortError(error) || (stage === "started" && opts.signal?.aborted);
-    if (!replied && cancelled) {
-      const reason =
-        stage === "started" ? "cancelled_during_call" : "cancelled";
-      return { kind: "skipped", file, reason };
+    // The only thing that aborts a run is the plugin unloading. Under a
+    // cancel the cancel wins, whatever error arrived with it, and is reported
+    // by how far the call got. Sorting a real failure from one the cancel
+    // caused took an SDK path per case and never closed (#401).
+    if (opts.signal?.aborted || isAbortError(error)) {
+      return { kind: "skipped", file, reason: CANCELLED_AT[stage] };
     }
     return {
       kind: "error",
@@ -349,6 +335,15 @@ export async function generateMetadataForFile(
     release(lockPath);
   }
 }
+
+// What a cancel is, by how far the call got (#401): before the request is
+// handed to the SDK, free; once started, it may have been billed; once the
+// answer is in, it was.
+const CANCELLED_AT = {
+  before: "cancelled",
+  started: "cancelled_during_call",
+  answered: "cancelled_after_call",
+} as const satisfies Record<string, SkipReason>;
 
 async function requestMetadata(
   app: App,

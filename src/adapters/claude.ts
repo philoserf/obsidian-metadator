@@ -129,12 +129,6 @@ export type ClaudeErrorKind =
 
 export class ClaudeApiError extends Error {
   readonly kind: ClaudeErrorKind;
-  // The server replied: a status error, or an answer that failed to read.
-  // What it said is news even when a cancel landed beside it, so the caller
-  // reports it rather than the cancel (#401). Set where that is known. A
-  // status error whose body read the cancel cut off is still a reply: the
-  // status arrived, and its kind, not its message, picks the notice.
-  responded = false;
   constructor(kind: ClaudeErrorKind, message: string, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
     this.kind = kind;
@@ -212,17 +206,6 @@ export function buildToolSchema(
 }
 
 function classifyError(error: unknown): ClaudeApiError {
-  const classified = classifyKind(error);
-  // A reply is what carries an HTTP status: every status error does, and a
-  // connection failure, a status-less APIError or an unknown throw does not
-  // (#401).
-  classified.responded =
-    error instanceof Error &&
-    typeof (error as { status?: unknown }).status === "number";
-  return classified;
-}
-
-function classifyKind(error: unknown): ClaudeApiError {
   if (error instanceof Anthropic.AuthenticationError) {
     return new ClaudeApiError("auth", error.message, error);
   }
@@ -338,8 +321,8 @@ export async function callClaudeForMetadata(
   let message: Awaited<ReturnType<typeof anthropic.messages.create>>;
   // Said as the request is handed to the SDK, never on an aborted signal,
   // which the SDK refuses without sending (#401). The SDK may still be
-  // building the request, and a cancel during a 200's body read stays at this
-  // stage too; the notice's "may have been billed" is true of both.
+  // building it, or reading a 200's body; "may have been billed" is true of
+  // both.
   if (!options.signal?.aborted) options.onStart?.();
   try {
     message = await anthropic.messages.create(
@@ -365,45 +348,16 @@ export async function callClaudeForMetadata(
     if (isAbortError(error)) throw error;
     // On an aborted signal the SDK throws its own APIUserAbortError, an
     // APIError not named AbortError, which classifyError would wrap as an API
-    // failure. Turned into the AbortError every caller already recognizes, so
-    // a ClaudeApiError is never a cancel (#401).
+    // failure. Turned into the AbortError every caller already recognizes
+    // (#401).
     if (error instanceof Anthropic.APIUserAbortError) {
       const abort = new Error(error.message, { cause: error });
       abort.name = "AbortError";
       throw abort;
     }
-    // A 200 whose body would not parse: the SDK passes the SyntaxError through
-    // unwrapped, and it is a reply all the same (#401).
-    if (error instanceof SyntaxError) {
-      const unreadable = new ClaudeApiError("api", error.message, error);
-      unreadable.responded = true;
-      throw unreadable;
-    }
     throw classifyError(error);
   }
 
-  // From here the answer is in hand and billed: any failure reading it is a
-  // reply, marked `responded`, so a cancel that lands beside it cannot hide
-  // it. A ClaudeApiError is marked as itself, keeping its name and stack;
-  // anything else is wrapped, keeping it as the cause (#401).
-  try {
-    return readAnswer(message, fields, settings, options);
-  } catch (error) {
-    const read =
-      error instanceof ClaudeApiError
-        ? error
-        : new ClaudeApiError("unknown", errorMessage(error), error);
-    read.responded = true;
-    throw read;
-  }
-}
-
-function readAnswer(
-  message: Anthropic.Message,
-  fields: ReadonlySet<MetadataField>,
-  settings: MetadataConfig,
-  options: CallClaudeOptions,
-): FieldValues {
   // Read only for a caller that wants it, and only when the response carries
   // it: a missing usage object is no reason to fail an answer.
   if (options.onUsage && message.usage) {

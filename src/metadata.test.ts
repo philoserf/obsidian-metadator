@@ -398,6 +398,9 @@ describe("runCommand integration", () => {
   });
 });
 
+// The only thing that aborts a run is the plugin unloading. Under a cancel,
+// the cancel wins, reported by how far the call got, whatever error arrived
+// with it (#401).
 describe("a cancel while the request is in flight (#401)", () => {
   beforeEach(() => {
     mockCreate.mockClear();
@@ -427,35 +430,7 @@ describe("a cancel while the request is in flight (#401)", () => {
     });
   });
 
-  test("anything that fails once the answer is in is reported as itself, though a cancel landed with it", async () => {
-    const controller = new AbortController();
-    mockCreate.mockImplementationOnce(async () => {
-      controller.abort("plugin_unloaded");
-      // Reading the usage for the debug log throws, not a ClaudeApiError, after
-      // the answer arrived.
-      return {
-        ...toolUseResponse({ description: "D", title: "T" }),
-        usage: {
-          get input_tokens(): number {
-            throw new TypeError("usage unreadable");
-          },
-          output_tokens: 1,
-        },
-      };
-    });
-    const { app } = makeApp({});
-
-    const result = await generateMetadataForFile(
-      app,
-      makeFile() as never,
-      makeSettings({ debugLogging: true }),
-      { signal: controller.signal },
-    );
-
-    expect(result.kind).toBe("error");
-  });
-
-  test("a failure after the answer, outside the adapter, is reported as itself under a cancel", async () => {
+  test("under a cancel, a failure after the answer is the billed cancel", async () => {
     const controller = new AbortController();
     let answered = false;
     mockCreate.mockImplementationOnce(async () => {
@@ -483,10 +458,13 @@ describe("a cancel while the request is in flight (#401)", () => {
       { signal: controller.signal },
     );
 
-    expect(result).toMatchObject({ kind: "error", reason: "cache gone" });
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_after_call",
+    });
   });
 
-  test("a server's rejection is reported as itself, though a cancel landed with it", async () => {
+  test("under a cancel, a server's rejection after the start is the possibly billed cancel", async () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {
       controller.abort("plugin_unloaded");
@@ -507,7 +485,10 @@ describe("a cancel while the request is in flight (#401)", () => {
       { signal: controller.signal },
     );
 
-    expect(result.kind).toBe("error");
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
   });
 
   test("a transport failure under a cancel stays a cancel", async () => {
@@ -532,7 +513,7 @@ describe("a cancel while the request is in flight (#401)", () => {
     });
   });
 
-  test("a note that fails to read is reported as itself, though a cancel landed with it", async () => {
+  test("under a cancel, a note that fails to read before the start is a plain cancel", async () => {
     const controller = new AbortController();
     const { app } = makeApp({});
     const vault = (app as unknown as { vault: Record<string, unknown> }).vault;
@@ -550,7 +531,7 @@ describe("a cancel while the request is in flight (#401)", () => {
       { signal: controller.signal },
     );
 
-    expect(result).toMatchObject({ kind: "error", reason: "file is gone" });
+    expect(result).toMatchObject({ kind: "skipped", reason: "cancelled" });
   });
 
   test("a cancel while the note is read, before sending, is a plain cancel", async () => {
@@ -611,7 +592,7 @@ describe("a cancel while the request is in flight (#401)", () => {
     );
   });
 
-  test("an answer that failed validation is reported, though a cancel landed with it", async () => {
+  test("under a cancel, an answer that failed validation is the possibly billed cancel", async () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {
       controller.abort("plugin_unloaded");
@@ -626,7 +607,10 @@ describe("a cancel while the request is in flight (#401)", () => {
       { signal: controller.signal },
     );
 
-    expect(result.kind).toBe("error");
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
   });
 });
 

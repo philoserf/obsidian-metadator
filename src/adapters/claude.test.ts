@@ -320,16 +320,13 @@ describe("callClaudeForMetadata", () => {
     }
   });
 
-  test("marks what the server replied, and nothing else, as responded (#401)", async () => {
-    const outcomes: [unknown, boolean][] = [
-      [new MockAuthenticationError("bad key"), true],
-      [new MockInternalServerError("overloaded"), true],
-      [new MockAPIConnectionError("down"), false],
-      // An APIError with a status is a reply; one without is not.
-      [Object.assign(new MockAPIError("bad request"), { status: 400 }), true],
-      [new MockAPIError("parse failure"), false],
-    ];
-    for (const [thrown, responded] of outcomes) {
+  test("keeps the SDK error as the cause", async () => {
+    for (const thrown of [
+      new MockAuthenticationError("bad key"),
+      new MockInternalServerError("overloaded"),
+      new MockAPIConnectionError("down"),
+      new MockAPIError("bad request"),
+    ]) {
       mockCreate.mockRejectedValueOnce(thrown);
       let caught: unknown;
       try {
@@ -338,26 +335,12 @@ describe("callClaudeForMetadata", () => {
         caught = e;
       }
       expect(caught).toBeInstanceOf(ClaudeApiError);
-      expect((caught as { responded: boolean }).responded).toBe(responded);
-      // The SDK's error survives as the cause, status and all.
+      // The SDK's error survives, status and request id included.
       expect((caught as Error).cause).toBe(thrown);
     }
   });
 
-  test("a 200 whose body will not parse is a reply (#401)", async () => {
-    // The SDK passes the body's SyntaxError through unwrapped.
-    mockCreate.mockRejectedValueOnce(new SyntaxError("Unexpected end of JSON"));
-    let caught: unknown;
-    try {
-      await callClaudeForMetadata("s", "u", settings);
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toBeInstanceOf(ClaudeApiError);
-    expect((caught as { responded: boolean }).responded).toBe(true);
-  });
-
-  test("an answer that fails to read is marked responded, as itself, not rewrapped (#401)", async () => {
+  test("an answer that fails to read is thrown as itself, not rewrapped", async () => {
     mockCreate.mockResolvedValueOnce({
       stop_reason: "end_turn",
       content: [],
@@ -370,7 +353,6 @@ describe("callClaudeForMetadata", () => {
       caught = e;
     }
     expect(caught).toBeInstanceOf(ClaudeApiError);
-    expect((caught as { responded: boolean }).responded).toBe(true);
     expect((caught as Error).cause).toBeUndefined();
   });
 
