@@ -841,10 +841,11 @@ did.
 Anything thrown inside the lock is an error, unless the run was cancelled, and the lock
 is released on every path. A cancel is `cancelled_during_call` once `requestMetadata`
 has called back to say the request went out, and `cancelled` before that. A
-`ClaudeApiError` is never a cancel: the adapter hands every abort back as an
-`AbortError`, the SDK's own `APIUserAbortError` included, and wraps everything else,
-so an answer that failed validation is reported as itself even when a cancel landed
-beside it. `errorMessage` is the one spelling of "an `Error`'s message,
+The adapter hands every abort back as an `AbortError`, the SDK's own
+`APIUserAbortError` included, and marks a `ClaudeApiError` raised after the answer
+arrived as `answered`. Only that one is reported over a cancel beside it: the call was
+billed and reading its answer failed. A status or transport error under a cancel is the
+cancel. `errorMessage` is the one spelling of "an `Error`'s message,
 or the thrown value as a string", in `errors.ts`, and every module that turns a thrown
 value into prose calls it.
 
@@ -853,12 +854,12 @@ value into prose calls it.
 ```ts
   } catch (error) {
     // The adapter hands every abort back as an AbortError, the SDK's own
-    // included, and wraps everything else in ClaudeApiError, so one of those
-    // is a real failure — an answer that came
-    // back and failed validation, say — even when a cancel landed beside it,
-    // and it is reported as itself (#401).
+    // included. An answer that came back and failed validation is billed and
+    // marked `answered`; it is reported as itself even when a cancel landed
+    // beside it. Any other failure under a cancel, a status or transport
+    // error the cancel cut short, is the cancel (#401).
     if (
-      !(error instanceof ClaudeApiError) &&
+      !(error instanceof ClaudeApiError && error.answered) &&
       (opts.signal?.aborted || isAbortError(error))
     ) {
       const reason = sent ? "cancelled_during_call" : "cancelled";

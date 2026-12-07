@@ -129,9 +129,13 @@ export type ClaudeErrorKind =
 
 export class ClaudeApiError extends Error {
   readonly kind: ClaudeErrorKind;
-  constructor(kind: ClaudeErrorKind, message: string) {
+  // Raised after the answer arrived, so the call was billed: reading it
+  // failed, rather than the request (#401).
+  readonly answered: boolean;
+  constructor(kind: ClaudeErrorKind, message: string, answered = false) {
     super(message);
     this.kind = kind;
+    this.answered = answered;
     this.name = "ClaudeApiError";
   }
 }
@@ -350,6 +354,24 @@ export async function callClaudeForMetadata(
     throw classifyError(error);
   }
 
+  // From here the answer is in hand and billed: a failure reading it is
+  // marked `answered`, so a cancel that lands beside it cannot hide it (#401).
+  try {
+    return readAnswer(message, fields, settings, options);
+  } catch (error) {
+    if (error instanceof ClaudeApiError) {
+      throw new ClaudeApiError(error.kind, error.message, true);
+    }
+    throw error;
+  }
+}
+
+function readAnswer(
+  message: Anthropic.Message,
+  fields: ReadonlySet<MetadataField>,
+  settings: MetadataConfig,
+  options: CallClaudeOptions,
+): FieldValues {
   options.onUsage?.({
     inputTokens: message.usage.input_tokens,
     outputTokens: message.usage.output_tokens,

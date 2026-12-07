@@ -418,6 +418,86 @@ describe("a cancel while the request is in flight (#401)", () => {
     });
   });
 
+  test("a status error under a cancel stays a cancel", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.InternalServerError(
+        529,
+        undefined,
+        "overloaded",
+        new Headers(),
+      );
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({
+      kind: "skipped",
+      reason: "cancelled_during_call",
+    });
+  });
+
+  test("a cancel while the note is read, before sending, is a plain cancel", async () => {
+    const controller = new AbortController();
+    const { app } = makeApp({});
+    const vault = (app as unknown as { vault: Record<string, unknown> }).vault;
+    const read = async () => {
+      controller.abort("plugin_unloaded");
+      return "Some article content for testing.";
+    };
+    vault.read = read;
+    vault.cachedRead = read;
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({ kind: "skipped", reason: "cancelled" });
+  });
+
+  test("the debug log names a cancel as an abort", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIUserAbortError();
+    });
+    const { app } = makeApp({});
+    const logged: unknown[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => {
+      logged.push(args[1]);
+    };
+    try {
+      await generateMetadataForFile(
+        app,
+        makeFile() as never,
+        makeSettings({ debugLogging: true }),
+        { signal: controller.signal },
+      );
+    } finally {
+      console.log = original;
+    }
+
+    expect(logged).toContainEqual(
+      expect.objectContaining({
+        event: "claude_request_failed",
+        errorKind: "aborted",
+      }),
+    );
+  });
+
   test("an answer that failed validation is reported, though a cancel landed with it", async () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {

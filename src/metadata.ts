@@ -60,8 +60,8 @@ export function stripSurroundingQuotes(str: string): string {
 // nothing that needed writing, #372; and a run stopped before its writes,
 // #390), "cancelled_during_call" one that may have been billed (a cancel after
 // the request went out, before its answer, #401), and "locked" is the only one
-// that means "try again in a minute". "cancelled" is a cancel before sending. Recovering that
-// from a sentence meant an exported string constant compared with === , which
+// that means "try again in a minute"; plain "cancelled" is a cancel before
+// the request was sent. Recovering those distinctions from a sentence meant an exported string constant compared with === , which
 // is a missing case in the union wearing a disguise, and it only ever scaled
 // to the one case someone needed (#234).
 //
@@ -317,12 +317,12 @@ export async function generateMetadataForFile(
     return { kind: "skipped", file, reason };
   } catch (error) {
     // The adapter hands every abort back as an AbortError, the SDK's own
-    // included, and wraps everything else in ClaudeApiError, so one of those
-    // is a real failure — an answer that came
-    // back and failed validation, say — even when a cancel landed beside it,
-    // and it is reported as itself (#401).
+    // included. An answer that came back and failed validation is billed and
+    // marked `answered`; it is reported as itself even when a cancel landed
+    // beside it. Any other failure under a cancel, a status or transport
+    // error the cancel cut short, is the cancel (#401).
     if (
-      !(error instanceof ClaudeApiError) &&
+      !(error instanceof ClaudeApiError && error.answered) &&
       (opts.signal?.aborted || isAbortError(error))
     ) {
       const reason = sent ? "cancelled_during_call" : "cancelled";
@@ -377,9 +377,10 @@ async function requestMetadata(
   let metadata: FieldValues;
   let usage: TokenUsage | undefined;
   // An already-aborted signal makes the SDK refuse without sending. Past this
-  // point a cancel is reported as one that may have been billed: a cancel
-  // while the SDK is still building the request is counted too, which "may"
-  // covers.
+  // point a cancel is reported as one that may have been billed. That also
+  // counts a cancel while the SDK is still building the request, or waiting
+  // to retry after an attempt that failed unbilled; "may" covers both, and
+  // telling them apart would mean hooking the SDK's fetch.
   if (!signal?.aborted) onSend();
   try {
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
@@ -398,7 +399,12 @@ async function requestMetadata(
       model: settings.anthropicModel,
       requestId,
       durationMs: Date.now() - startedAt,
-      errorKind: error instanceof ClaudeApiError ? error.kind : "unknown",
+      errorKind:
+        error instanceof ClaudeApiError
+          ? error.kind
+          : isAbortError(error)
+            ? "aborted"
+            : "unknown",
       errorMessage: errorMessage(error),
       // Set when the response arrived and failed validation: billed anyway.
       inputTokens: usage?.inputTokens,
