@@ -54,15 +54,12 @@ export function stripSurroundingQuotes(str: string): string {
 }
 
 // Why a file was passed over. A closed union, not prose: these mean
-// materially different things to a user, and five are load-bearing —
+// materially different things to a user, and four are load-bearing —
 // "nothing_written", "unchanged" and "cancelled_after_call" are the skips that
 // follow a *billed* API call (an answer a field came back blank in; one with
 // nothing that needed writing, #372; and a run stopped before its writes,
-// #390), "cancelled_during_call" one that may have been billed (a cancel after
-// the request was started, before its answer, #401), and "locked" is the only one
-// that means "try again in a minute"; plain "cancelled" is a cancel before
-// the request was started. Recovering those distinctions from a sentence
-// meant an exported string constant compared with === , which
+// #390), and "locked" is the only one that means "try again in a minute". Recovering that
+// from a sentence meant an exported string constant compared with === , which
 // is a missing case in the union wearing a disguise, and it only ever scaled
 // to the one case someone needed (#234).
 //
@@ -72,7 +69,6 @@ export type SkipReason =
   | "no_api_key"
   | "already_populated"
   | "cancelled"
-  | "cancelled_during_call"
   | "cancelled_after_call"
   | "locked"
   | "nothing_written"
@@ -230,20 +226,13 @@ export async function generateMetadataForFile(
     return { kind: "skipped", file, reason: "locked" };
   }
 
-  // How far the call got, which decides what a cancel means (#401).
-  // Widened on purpose: the callback below moves it, which narrowing can't see.
-  let stage = "before" as "before" | "started" | "answered";
   try {
     const { requestId, metadata } = await requestMetadata(
       app,
       file,
       settings,
       opts.signal,
-      () => {
-        stage = "started";
-      },
     );
-    stage = "answered";
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
@@ -318,12 +307,8 @@ export async function generateMetadataForFile(
     const reason = missing.length > 0 ? "nothing_written" : "unchanged";
     return { kind: "skipped", file, reason };
   } catch (error) {
-    // The only thing that aborts a run is the plugin unloading. Under a
-    // cancel the cancel wins, whatever error arrived with it, and is reported
-    // by how far the call got. Sorting a real failure from one the cancel
-    // caused took an SDK path per case and never closed (#401).
     if (opts.signal?.aborted || isAbortError(error)) {
-      return { kind: "skipped", file, reason: CANCELLED_AT[stage] };
+      return { kind: "skipped", file, reason: "cancelled" };
     }
     return {
       kind: "error",
@@ -336,25 +321,11 @@ export async function generateMetadataForFile(
   }
 }
 
-// What a cancel is, by how far the call got (#401): before the request is
-// handed to the SDK, free; once started, it may have been billed; once the
-// answer is in, it was. The error that came with it is not reported, even one
-// the adapter raised reading a billed 200: "may have been billed" is still
-// true. "after_call" says nothing was written, which holds because
-// writeUpdates catches each write's failure itself and nothing after it
-// throws.
-const CANCELLED_AT = {
-  before: "cancelled",
-  started: "cancelled_during_call",
-  answered: "cancelled_after_call",
-} as const satisfies Record<string, SkipReason>;
-
 async function requestMetadata(
   app: App,
   file: TFile,
   settings: MetadataConfig,
-  signal: AbortSignal | undefined,
-  onStart: () => void,
+  signal?: AbortSignal,
 ): Promise<{ requestId: string; metadata: FieldValues }> {
   const requestId = newRequestId();
   // Decided once: the records and the token counts they report go together.
@@ -389,9 +360,6 @@ async function requestMetadata(
   try {
     metadata = await callClaudeForMetadata(system, userMessage, settings, {
       signal,
-      // Once started, the SDK may still be building the request or waiting to
-      // retry; a cancel's notice claims only that it may have been billed.
-      onStart,
       // Only when logging: the counts are for the console, nowhere else.
       ...(logging && {
         onUsage: (u: TokenUsage) => {
@@ -406,12 +374,7 @@ async function requestMetadata(
       model: settings.anthropicModel,
       requestId,
       durationMs: Date.now() - startedAt,
-      errorKind:
-        error instanceof ClaudeApiError
-          ? error.kind
-          : isAbortError(error)
-            ? "aborted"
-            : "unknown",
+      errorKind: error instanceof ClaudeApiError ? error.kind : "unknown",
       errorMessage: errorMessage(error),
       // Set when the response arrived and failed validation: billed anyway.
       inputTokens: usage?.inputTokens,

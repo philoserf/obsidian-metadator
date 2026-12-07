@@ -109,8 +109,6 @@ function skipNotice(reason: SkipReason): string {
       return "Every field is already populated — nothing to generate";
     case "cancelled":
       return "Generation cancelled";
-    case "cancelled_during_call":
-      return "Generation cancelled after the request was started, so it may have been billed.";
     case "cancelled_after_call":
       return "Generation cancelled before anything was written. The request was still billed.";
     case "locked":
