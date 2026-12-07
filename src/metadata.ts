@@ -338,7 +338,11 @@ export async function generateMetadataForFile(
 
 // What a cancel is, by how far the call got (#401): before the request is
 // handed to the SDK, free; once started, it may have been billed; once the
-// answer is in, it was.
+// answer is in, it was. The error that came with it is not reported, even one
+// the adapter raised reading a billed 200: "may have been billed" is still
+// true. "after_call" says nothing was written, which holds because
+// writeUpdates catches each write's failure itself and nothing after it
+// throws.
 const CANCELLED_AT = {
   before: "cancelled",
   started: "cancelled_during_call",
