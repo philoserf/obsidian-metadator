@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.5.2
+
+Reverts 5.5.1. The code and documentation are 5.5.0's again; only the version moves forward.
+
+### Removed
+
+- Everything 5.5.1 added: the `cancelled_during_call` skip reason, the SDK-abort conversion, the usage guard, and the `onStart` option. A cancel is reported as `cancelled` again, as in 5.5.0. (#403)
+
 ## 5.5.1
 
 A cancel no longer says a request was free when it may have been billed.

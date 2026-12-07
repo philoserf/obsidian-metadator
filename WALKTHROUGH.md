@@ -228,15 +228,13 @@ leaving the last two out for a thrown value that is not an `Error`.
 }
 ```
 
-The skip reasons are a closed union of nine, and `skipNotice` returns a sentence for
-every one of them, so the compiler catches a new member with no copy. Five of them
+The skip reasons are a closed union of eight, and `skipNotice` returns a sentence for
+every one of them, so the compiler catches a new member with no copy. Four of them
 matter more than the others. `nothing_written`, `unchanged` and `cancelled_after_call`
 are the skips that follow a **billed** call: the first for an answer in which a field
 came back blank, the second for a run in which nothing needed writing, and the third
-for a run stopped after the call and before anything was written.
-`cancelled_during_call` is a cancel after the request was started and before its answer,
-which may have been billed; plain `cancelled` is one before the request was started.
-`locked` is the only one meaning "try again in a minute".
+for a run stopped after the call and before anything was written. `locked` is the only
+one meaning "try again in a minute".
 
 `src/singleNote.ts` — `skipNotice`
 
@@ -251,8 +249,6 @@ function skipNotice(reason: SkipReason): string {
       return "Every field is already populated — nothing to generate";
     case "cancelled":
       return "Generation cancelled";
-    case "cancelled_during_call":
-      return "Generation cancelled after the request was started, so it may have been billed.";
     case "cancelled_after_call":
       return "Generation cancelled before anything was written. The request was still billed.";
     case "locked":
@@ -742,18 +738,13 @@ hands the last three back beside its preview.
 `src/metadata.ts` — `generateMetadataForFile`
 
 ```ts
-  let stage = "before" as "before" | "started" | "answered";
   try {
     const { requestId, metadata } = await requestMetadata(
       app,
       file,
       settings,
       opts.signal,
-      () => {
-        stage = "started";
-      },
     );
-    stage = "answered";
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
@@ -839,31 +830,17 @@ did.
     return { kind: "skipped", file, reason };
 ```
 
-A failure inside the lock is an error, and the lock is released on every path. A cancel
-is different: the only thing that aborts a run is the plugin unloading, and under a
-cancel the cancel wins, whatever error arrived with it (#401). It is reported by
-`stage`, how far the call got, through `CANCELLED_AT`. Before the adapter hands the
-request to the SDK (it calls `onStart` then, and never on an aborted signal), a cancel
-is `cancelled`. After, it is `cancelled_during_call`, which may have been billed: the
-SDK may still have been building the request, waiting to retry, or reading a 200's
-body, and the notice claims no more than that. Once the answer is in, it is
-`cancelled_after_call`. The adapter hands every abort back as an `AbortError`, the SDK's
-own `APIUserAbortError` included, so a cancel is never reported as an API error.
-Sorting a real failure from one the cancel caused was tried and dropped: each review
-found another SDK path where the two looked alike. `errorMessage` is the one spelling of
-"an `Error`'s message, or the thrown value as a string", in `errors.ts`, and every
-module that turns a thrown value into prose calls it.
+Anything thrown inside the lock is an error, unless the run was cancelled, and the lock
+is released on every path. `errorMessage` is the one spelling of "an `Error`'s message,
+or the thrown value as a string", in `errors.ts`, and every module that turns a thrown
+value into prose calls it.
 
 `src/metadata.ts` — `generateMetadataForFile`
 
 ```ts
   } catch (error) {
-    // The only thing that aborts a run is the plugin unloading. Under a
-    // cancel the cancel wins, whatever error arrived with it, and is reported
-    // by how far the call got. Sorting a real failure from one the cancel
-    // caused took an SDK path per case and never closed (#401).
     if (opts.signal?.aborted || isAbortError(error)) {
-      return { kind: "skipped", file, reason: CANCELLED_AT[stage] };
+      return { kind: "skipped", file, reason: "cancelled" };
     }
     return {
       kind: "error",
@@ -874,16 +851,6 @@ module that turns a thrown value into prose calls it.
   } finally {
     release(lockPath);
   }
-```
-
-`src/metadata.ts` — `CANCELLED_AT`
-
-```ts
-const CANCELLED_AT = {
-  before: "cancelled",
-  started: "cancelled_during_call",
-  answered: "cancelled_after_call",
-} as const satisfies Record<string, SkipReason>;
 ```
 
 ### Is a call worth making?
@@ -1440,9 +1407,7 @@ that depends on the note, so it leaves the reporting to `metadata.ts`.
 
 Once a response has arrived, and before anything is checked, the adapter reports its
 billed token counts to whoever asked, through `onUsage`. The counts are reported
-first because a response that then fails validation was billed all the same. They are
-read only for a caller that asked and only when the response carries them, so a
-response without a usage object is not a failed answer.
+first because a response that then fails validation was billed all the same.
 `TokenUsage` is the adapter's own type, so the SDK's usage shape stays inside it.
 `requestMetadata` asks only when `debugLogging` is on, and puts the counts on
 `claude_request_completed`, or on `claude_request_failed` when the response arrived but
@@ -1451,12 +1416,10 @@ was refused. The quality check asks every time, to print the median per model.
 `src/adapters/claude.ts` — `callClaudeForMetadata`
 
 ```ts
-  if (options.onUsage && message.usage) {
-    options.onUsage({
-      inputTokens: message.usage.input_tokens,
-      outputTokens: message.usage.output_tokens,
-    });
-  }
+  options.onUsage?.({
+    inputTokens: message.usage.input_tokens,
+    outputTokens: message.usage.output_tokens,
+  });
 ```
 
 A response truncated at the token limit is rejected outright before anything is

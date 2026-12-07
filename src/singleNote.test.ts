@@ -17,8 +17,6 @@ mock.module("@anthropic-ai/sdk", () => {
     static InternalServerError = class extends Error {};
     static APIError = APIError;
     static APIConnectionError = class extends APIError {};
-    // What the SDK throws on an aborted signal (#401).
-    static APIUserAbortError = class extends APIError {};
   }
   return { default: Anthropic };
 });
@@ -129,23 +127,6 @@ describe("no skip is silent (#237)", () => {
     expect(mockCreate).toHaveBeenCalledTimes(1);
     expect(shown()).toHaveLength(1);
     expect(shown()[0]).toContain("billed");
-  });
-
-  test("a cancel while the request is in flight says it may have been billed (#401)", async () => {
-    const controller = new AbortController();
-    mockCreate.mockImplementationOnce(async () => {
-      controller.abort();
-      // The SDK's own abort, as the real client throws it.
-      const { default: Sdk } = await import("@anthropic-ai/sdk");
-      throw new Sdk.APIUserAbortError();
-    });
-
-    await runCommand(makeApp({}), settings(), { signal: controller.signal });
-
-    expect(shown()).toHaveLength(1);
-    expect(shown()[0]).toContain("cancelled");
-    expect(shown()[0]).toContain("after the request was started");
-    expect(shown()[0]).toContain("may have been billed");
   });
 
   test("a cancellation after the call says it was billed (#390)", async () => {

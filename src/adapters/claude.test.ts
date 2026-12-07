@@ -3,14 +3,11 @@ import { DEFAULT_SETTINGS, type MetadataField } from "../settings";
 import type { Effort } from "./claude";
 
 // Mock error classes matching the Anthropic SDK shape
-// A status error carries its HTTP status, as the SDK's do.
 class MockAuthenticationError extends Error {
   override name = "AuthenticationError";
-  status = 401;
 }
 class MockRateLimitError extends Error {
   override name = "RateLimitError";
-  status = 429;
   headers?: { get(name: string): string | null };
   constructor(message?: string, headers?: Record<string, string>) {
     super(message);
@@ -23,7 +20,6 @@ class MockRateLimitError extends Error {
 }
 class MockInternalServerError extends Error {
   override name = "InternalServerError";
-  status = 529;
   headers?: { get(name: string): string | null };
   constructor(message?: string, headers?: Record<string, string>) {
     super(message);
@@ -42,9 +38,6 @@ class MockAPIError extends Error {
 class MockAPIConnectionError extends MockAPIError {
   override name = "APIConnectionError";
 }
-// Mirrors the SDK: what it throws on an aborted signal, an APIError that is
-// not named AbortError.
-class MockAPIUserAbortError extends MockAPIError {}
 
 const mockCreate = mock();
 
@@ -56,7 +49,6 @@ mock.module("@anthropic-ai/sdk", () => {
     static InternalServerError = MockInternalServerError;
     static APIError = MockAPIError;
     static APIConnectionError = MockAPIConnectionError;
-    static APIUserAbortError = MockAPIUserAbortError;
   }
   return { default: Anthropic };
 });
@@ -298,104 +290,6 @@ describe("callClaudeForMetadata", () => {
     }
     expect(caught).toBe(abort);
     expect(caught).not.toBeInstanceOf(ClaudeApiError);
-  });
-
-  test("an answer with no usage is still an answer, logging or not", async () => {
-    for (const onUsage of [undefined, () => {}]) {
-      mockCreate.mockResolvedValueOnce({
-        stop_reason: "tool_use",
-        content: [
-          {
-            type: "tool_use",
-            id: "tu_1",
-            name: "submit_metadata",
-            input: { description: "d", title: "t" },
-          },
-        ],
-      });
-      const result = await callClaudeForMetadata("s", "u", settings, {
-        onUsage,
-      });
-      expect(result).toMatchObject({ description: "d", title: "t" });
-    }
-  });
-
-  test("keeps the SDK error as the cause", async () => {
-    for (const thrown of [
-      new MockAuthenticationError("bad key"),
-      new MockInternalServerError("overloaded"),
-      new MockAPIConnectionError("down"),
-      new MockAPIError("bad request"),
-    ]) {
-      mockCreate.mockRejectedValueOnce(thrown);
-      let caught: unknown;
-      try {
-        await callClaudeForMetadata("s", "u", settings);
-      } catch (e) {
-        caught = e;
-      }
-      expect(caught).toBeInstanceOf(ClaudeApiError);
-      // The SDK's error survives, status and request id included.
-      expect((caught as Error).cause).toBe(thrown);
-    }
-  });
-
-  test("an answer that fails to read is thrown as itself, not rewrapped", async () => {
-    mockCreate.mockResolvedValueOnce({
-      stop_reason: "end_turn",
-      content: [],
-      usage: { input_tokens: 1, output_tokens: 1 },
-    });
-    let caught: unknown;
-    try {
-      await callClaudeForMetadata("s", "u", settings);
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toBeInstanceOf(ClaudeApiError);
-    expect((caught as Error).cause).toBeUndefined();
-  });
-
-  test("says the request started only as it is handed to the SDK, and never on an aborted signal (#401)", async () => {
-    let startedAtCreate: boolean | undefined;
-    let started = false;
-    mockCreate.mockImplementationOnce(async () => {
-      startedAtCreate = started;
-      return toolUseResponse({ description: "d", title: "t" });
-    });
-    await callClaudeForMetadata("s", "u", settings, {
-      onStart: () => {
-        started = true;
-      },
-    });
-    expect(startedAtCreate).toBe(true);
-
-    const controller = new AbortController();
-    controller.abort();
-    let startedAborted = false;
-    mockCreate.mockRejectedValueOnce(new MockAPIUserAbortError("aborted"));
-    await callClaudeForMetadata("s", "u", settings, {
-      signal: controller.signal,
-      onStart: () => {
-        startedAborted = true;
-      },
-    }).catch(() => {});
-    expect(startedAborted).toBe(false);
-  });
-
-  test("turns the SDK's own abort into an AbortError, not an API error (#401)", async () => {
-    mockCreate.mockRejectedValueOnce(
-      new MockAPIUserAbortError("Request was aborted."),
-    );
-
-    let caught: unknown;
-    try {
-      await callClaudeForMetadata("s", "u", settings);
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).not.toBeInstanceOf(ClaudeApiError);
-    expect((caught as Error).name).toBe("AbortError");
   });
 
   // With enableTitle off, buildToolSchema does not declare `title`, so a model
