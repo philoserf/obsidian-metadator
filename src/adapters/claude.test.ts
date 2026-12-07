@@ -296,6 +296,26 @@ describe("callClaudeForMetadata", () => {
     expect(caught).not.toBeInstanceOf(ClaudeApiError);
   });
 
+  test("an answer with no usage is still an answer, logging or not", async () => {
+    for (const onUsage of [undefined, () => {}]) {
+      mockCreate.mockResolvedValueOnce({
+        stop_reason: "tool_use",
+        content: [
+          {
+            type: "tool_use",
+            id: "tu_1",
+            name: "submit_metadata",
+            input: { description: "d", title: "t" },
+          },
+        ],
+      });
+      const result = await callClaudeForMetadata("s", "u", settings, {
+        onUsage,
+      });
+      expect(result).toMatchObject({ description: "d", title: "t" });
+    }
+  });
+
   test("marks what the server replied, and nothing else, as responded (#401)", async () => {
     const outcomes: [unknown, boolean][] = [
       [new MockAuthenticationError("bad key"), true],

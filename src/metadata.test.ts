@@ -423,12 +423,17 @@ describe("a cancel while the request is in flight (#401)", () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {
       controller.abort("plugin_unloaded");
-      // No usage: reading it for the debug log throws a TypeError, not a
-      // ClaudeApiError, after the answer arrived.
-      const { usage: _usage, ...noUsage } = toolUseResponse({
-        description: "D",
-      }) as Record<string, unknown>;
-      return noUsage;
+      // Reading the usage for the debug log throws, not a ClaudeApiError, after
+      // the answer arrived.
+      return {
+        ...toolUseResponse({ description: "D", title: "T" }),
+        usage: {
+          get input_tokens(): number {
+            throw new TypeError("usage unreadable");
+          },
+          output_tokens: 1,
+        },
+      };
     });
     const { app } = makeApp({});
 

@@ -131,7 +131,9 @@ export class ClaudeApiError extends Error {
   readonly kind: ClaudeErrorKind;
   // The server replied: a status error, or an answer that failed to read.
   // What it said is news even when a cancel landed beside it, so the caller
-  // reports it rather than the cancel (#401). Set where that is known.
+  // reports it rather than the cancel (#401). Set where that is known. A
+  // status error whose body read the cancel cut off is still a reply: the
+  // status arrived, and its kind, not its message, picks the notice.
   responded = false;
   constructor(kind: ClaudeErrorKind, message: string, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
@@ -333,7 +335,9 @@ export async function callClaudeForMetadata(
 
   let message: Awaited<ReturnType<typeof anthropic.messages.create>>;
   // Said as the request is handed to the SDK, never on an aborted signal,
-  // which the SDK refuses without sending (#401).
+  // which the SDK refuses without sending (#401). The SDK may still be
+  // building the request, and a cancel during a 200's body read stays at this
+  // stage too; the notice's "may have been billed" is true of both.
   if (!options.signal?.aborted) options.onStart?.();
   try {
     message = await anthropic.messages.create(
@@ -391,10 +395,14 @@ function readAnswer(
   settings: MetadataConfig,
   options: CallClaudeOptions,
 ): FieldValues {
-  options.onUsage?.({
-    inputTokens: message.usage.input_tokens,
-    outputTokens: message.usage.output_tokens,
-  });
+  // Read only for a caller that wants it, and only when the response carries
+  // it: a missing usage object is no reason to fail an answer.
+  if (options.onUsage && message.usage) {
+    options.onUsage({
+      inputTokens: message.usage.input_tokens,
+      outputTokens: message.usage.output_tokens,
+    });
+  }
 
   // Checked before the content blocks, because a truncated tool call can still
   // parse. validateMetadataInput only asserts the fields are strings, not that
