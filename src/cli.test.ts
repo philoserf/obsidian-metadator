@@ -16,6 +16,7 @@ mock.module("@anthropic-ai/sdk", () => {
     static InternalServerError = class extends Error {};
     static APIError = APIError;
     static APIConnectionError = class extends APIError {};
+    static APIUserAbortError = class extends APIError {};
   }
   return { default: Anthropic };
 });

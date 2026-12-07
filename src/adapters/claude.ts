@@ -338,6 +338,15 @@ export async function callClaudeForMetadata(
     );
   } catch (error) {
     if (isAbortError(error)) throw error;
+    // On an aborted signal the SDK throws its own APIUserAbortError, an
+    // APIError not named AbortError, which classifyError would wrap as an API
+    // failure. Turned into the AbortError every caller already recognizes, so
+    // a ClaudeApiError is never a cancel (#401).
+    if (error instanceof Anthropic.APIUserAbortError) {
+      const abort = new Error(error.message, { cause: error });
+      abort.name = "AbortError";
+      throw abort;
+    }
     throw classifyError(error);
   }
 

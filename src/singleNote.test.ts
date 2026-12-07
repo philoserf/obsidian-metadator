@@ -17,6 +17,8 @@ mock.module("@anthropic-ai/sdk", () => {
     static InternalServerError = class extends Error {};
     static APIError = APIError;
     static APIConnectionError = class extends APIError {};
+    // What the SDK throws on an aborted signal (#401).
+    static APIUserAbortError = class extends APIError {};
   }
   return { default: Anthropic };
 });
@@ -133,9 +135,9 @@ describe("no skip is silent (#237)", () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {
       controller.abort();
-      const error = new Error("aborted");
-      error.name = "AbortError";
-      throw error;
+      // The SDK's own abort, as the real client throws it.
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIUserAbortError();
     });
 
     await runCommand(makeApp({}), settings(), { signal: controller.signal });

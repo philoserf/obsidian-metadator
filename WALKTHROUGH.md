@@ -841,9 +841,10 @@ did.
 Anything thrown inside the lock is an error, unless the run was cancelled, and the lock
 is released on every path. A cancel is `cancelled_during_call` once `requestMetadata`
 has called back to say the request went out, and `cancelled` before that. A
-`ClaudeApiError` is never a cancel: the adapter rethrows an abort as it came and wraps
-everything else, so an answer that failed validation is reported as itself even when a
-cancel landed beside it. `errorMessage` is the one spelling of "an `Error`'s message,
+`ClaudeApiError` is never a cancel: the adapter hands every abort back as an
+`AbortError`, the SDK's own `APIUserAbortError` included, and wraps everything else,
+so an answer that failed validation is reported as itself even when a cancel landed
+beside it. `errorMessage` is the one spelling of "an `Error`'s message,
 or the thrown value as a string", in `errors.ts`, and every module that turns a thrown
 value into prose calls it.
 
@@ -851,8 +852,9 @@ value into prose calls it.
 
 ```ts
   } catch (error) {
-    // The adapter rethrows an abort as it came and wraps everything else in
-    // ClaudeApiError, so one of those is a real failure — an answer that came
+    // The adapter hands every abort back as an AbortError, the SDK's own
+    // included, and wraps everything else in ClaudeApiError, so one of those
+    // is a real failure — an answer that came
     // back and failed validation, say — even when a cancel landed beside it,
     // and it is reported as itself (#401).
     if (

@@ -17,6 +17,8 @@ mock.module("@anthropic-ai/sdk", () => {
     // classifyError checks this before APIError; leaving it undefined makes
     // `instanceof undefined` throw from inside the adapter.
     static APIConnectionError = class extends APIError {};
+    // What the SDK throws on an aborted signal (#401).
+    static APIUserAbortError = class extends APIError {};
   }
   return { default: Anthropic };
 });
@@ -396,9 +398,9 @@ describe("a cancel while the request is in flight (#401)", () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {
       controller.abort("plugin_unloaded");
-      const error = new Error("aborted");
-      error.name = "AbortError";
-      throw error;
+      // The SDK's own abort, as the real client throws it.
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIUserAbortError();
     });
     const { app } = makeApp({});
 

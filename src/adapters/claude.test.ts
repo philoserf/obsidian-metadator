@@ -38,6 +38,9 @@ class MockAPIError extends Error {
 class MockAPIConnectionError extends MockAPIError {
   override name = "APIConnectionError";
 }
+// Mirrors the SDK: what it throws on an aborted signal, an APIError that is
+// not named AbortError.
+class MockAPIUserAbortError extends MockAPIError {}
 
 const mockCreate = mock();
 
@@ -49,6 +52,7 @@ mock.module("@anthropic-ai/sdk", () => {
     static InternalServerError = MockInternalServerError;
     static APIError = MockAPIError;
     static APIConnectionError = MockAPIConnectionError;
+    static APIUserAbortError = MockAPIUserAbortError;
   }
   return { default: Anthropic };
 });
@@ -290,6 +294,21 @@ describe("callClaudeForMetadata", () => {
     }
     expect(caught).toBe(abort);
     expect(caught).not.toBeInstanceOf(ClaudeApiError);
+  });
+
+  test("turns the SDK's own abort into an AbortError, not an API error (#401)", async () => {
+    mockCreate.mockRejectedValueOnce(
+      new MockAPIUserAbortError("Request was aborted."),
+    );
+
+    let caught: unknown;
+    try {
+      await callClaudeForMetadata("s", "u", settings);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).not.toBeInstanceOf(ClaudeApiError);
+    expect((caught as Error).name).toBe("AbortError");
   });
 
   // With enableTitle off, buildToolSchema does not declare `title`, so a model

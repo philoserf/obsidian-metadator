@@ -316,8 +316,9 @@ export async function generateMetadataForFile(
     const reason = missing.length > 0 ? "nothing_written" : "unchanged";
     return { kind: "skipped", file, reason };
   } catch (error) {
-    // The adapter rethrows an abort as it came and wraps everything else in
-    // ClaudeApiError, so one of those is a real failure — an answer that came
+    // The adapter hands every abort back as an AbortError, the SDK's own
+    // included, and wraps everything else in ClaudeApiError, so one of those
+    // is a real failure — an answer that came
     // back and failed validation, say — even when a cancel landed beside it,
     // and it is reported as itself (#401).
     if (
