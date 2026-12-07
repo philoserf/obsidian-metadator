@@ -8,7 +8,7 @@ A cancel no longer says a request was free when it may have been billed.
 
 - **A cancel after the request was started has its own skip reason, `cancelled_during_call`.** Its notice says the request may have been billed. Before, it read as a plain `cancelled`. A cancel before the request is handed to the SDK is still `cancelled`, and one after the answer is still `cancelled_after_call`. Under a cancel, the cancel is reported, not any error that arrived with it. (#401, #403)
 - **A real cancel is no longer reported as an API error.** The SDK's own abort error was read as an API failure. (#401, #403)
-- **A response without token usage is no longer a failed run.** Usage is read only when debug logging asks for it. (#403)
+- **A response without token usage is no longer a failed run.** Usage is read only when debug logging asks for it and the response carries it, so this holds with logging on too. (#403)
 
 ### Internal
 

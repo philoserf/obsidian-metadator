@@ -839,8 +839,8 @@ did.
     return { kind: "skipped", file, reason };
 ```
 
-A failure inside the lock is an error, and the lock is released on every path, unless
-a cancel landed: the only thing that aborts a run is the plugin unloading, and under a
+A failure inside the lock is an error, and the lock is released on every path. A cancel
+is different: the only thing that aborts a run is the plugin unloading, and under a
 cancel the cancel wins, whatever error arrived with it (#401). It is reported by
 `stage`, how far the call got, through `CANCELLED_AT`. Before the adapter hands the
 request to the SDK (it calls `onStart` then, and never on an aborted signal), a cancel
