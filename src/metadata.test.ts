@@ -12,7 +12,8 @@ mock.module("@anthropic-ai/sdk", () => {
     messages = { create: mockCreate };
     static AuthenticationError = class extends Error {};
     static RateLimitError = class extends Error {};
-    static InternalServerError = class extends Error {};
+    // A status error, as the SDK has it: an APIError (#401).
+    static InternalServerError = class extends APIError {};
     static APIError = APIError;
     // classifyError checks this before APIError; leaving it undefined makes
     // `instanceof undefined` throw from inside the adapter.
@@ -418,6 +419,60 @@ describe("a cancel while the request is in flight (#401)", () => {
     });
   });
 
+  test("anything that fails once the answer is in is reported as itself, though a cancel landed with it", async () => {
+    const controller = new AbortController();
+    mockCreate.mockImplementationOnce(async () => {
+      controller.abort("plugin_unloaded");
+      // No usage: reading it for the debug log throws a TypeError, not a
+      // ClaudeApiError, after the answer arrived.
+      const { usage: _usage, ...noUsage } = toolUseResponse({
+        description: "D",
+      }) as Record<string, unknown>;
+      return noUsage;
+    });
+    const { app } = makeApp({});
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings({ debugLogging: true }),
+      { signal: controller.signal },
+    );
+
+    expect(result.kind).toBe("error");
+  });
+
+  test("a failure after the answer, outside the adapter, is reported as itself under a cancel", async () => {
+    const controller = new AbortController();
+    let answered = false;
+    mockCreate.mockImplementationOnce(async () => {
+      answered = true;
+      return toolUseResponse({ description: "D", title: "T" });
+    });
+    const { app } = makeApp({});
+    const cache = (app as unknown as { metadataCache: Record<string, unknown> })
+      .metadataCache;
+    const read = cache.getFileCache as (f: unknown) => unknown;
+    // The first read after the answer is where the cancel lands and the read
+    // fails.
+    cache.getFileCache = (f: unknown) => {
+      if (answered) {
+        controller.abort("plugin_unloaded");
+        throw new Error("cache gone");
+      }
+      return read(f);
+    };
+
+    const result = await generateMetadataForFile(
+      app,
+      makeFile() as never,
+      makeSettings(),
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({ kind: "error", reason: "cache gone" });
+  });
+
   test("a status error under a cancel stays a cancel", async () => {
     const controller = new AbortController();
     mockCreate.mockImplementationOnce(async () => {
@@ -455,6 +510,11 @@ describe("a cancel while the request is in flight (#401)", () => {
     };
     vault.read = read;
     vault.cachedRead = read;
+    // As the SDK does with an already-aborted signal: refuse without sending.
+    mockCreate.mockImplementationOnce(async () => {
+      const { default: Sdk } = await import("@anthropic-ai/sdk");
+      throw new Sdk.APIUserAbortError();
+    });
 
     const result = await generateMetadataForFile(
       app,

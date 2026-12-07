@@ -144,7 +144,8 @@ describe("no skip is silent (#237)", () => {
 
     expect(shown()).toHaveLength(1);
     expect(shown()[0]).toContain("cancelled");
-    expect(shown()[0]).toContain("may still have been billed");
+    expect(shown()[0]).toContain("after the request was started");
+    expect(shown()[0]).toContain("may have been billed");
   });
 
   test("a cancellation after the call says it was billed (#390)", async () => {

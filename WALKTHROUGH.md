@@ -234,7 +234,7 @@ matter more than the others. `nothing_written`, `unchanged` and `cancelled_after
 are the skips that follow a **billed** call: the first for an answer in which a field
 came back blank, the second for a run in which nothing needed writing, and the third
 for a run stopped after the call and before anything was written.
-`cancelled_during_call` is a cancel after the request went out and before its answer,
+`cancelled_during_call` is a cancel after the request was started and before its answer,
 which may have been billed; plain `cancelled` is one before the request was sent.
 `locked` is the only one meaning "try again in a minute".
 
@@ -252,7 +252,7 @@ function skipNotice(reason: SkipReason): string {
     case "cancelled":
       return "Generation cancelled";
     case "cancelled_during_call":
-      return "Generation cancelled during the request, which may still have been billed.";
+      return "Generation cancelled after the request was started, so it may have been billed.";
     case "cancelled_after_call":
       return "Generation cancelled before anything was written. The request was still billed.";
     case "locked":
@@ -742,7 +742,7 @@ hands the last three back beside its preview.
 `src/metadata.ts` — `generateMetadataForFile`
 
 ```ts
-  let sent = false;
+  let stage = "before" as "before" | "started" | "answered";
   try {
     const { requestId, metadata } = await requestMetadata(
       app,
@@ -750,9 +750,10 @@ hands the last three back beside its preview.
       settings,
       opts.signal,
       () => {
-        sent = true;
+        stage = "started";
       },
     );
+    stage = "answered";
     if (opts.signal?.aborted) {
       return { kind: "skipped", file, reason: "cancelled_after_call" };
     }
@@ -839,13 +840,15 @@ did.
 ```
 
 Anything thrown inside the lock is an error, unless the run was cancelled, and the lock
-is released on every path. A cancel is `cancelled_during_call` once `requestMetadata`
-has called back to say the request went out, and `cancelled` before that. A
-The adapter hands every abort back as an `AbortError`, the SDK's own
-`APIUserAbortError` included, and marks a `ClaudeApiError` raised after the answer
-arrived as `answered`. Only that one is reported over a cancel beside it: the call was
-billed and reading its answer failed. A status or transport error under a cancel is the
-cancel. `errorMessage` is the one spelling of "an `Error`'s message,
+is released on every path. `stage` records how far the call got. A cancel is
+`cancelled` before `requestMetadata` calls back to say the request was started, and
+`cancelled_during_call` after, which may have been billed: the SDK may still have been
+building the request or waiting to retry, and the notice claims no more than that. Once
+the answer is in, a failure is reported as itself even when a cancel landed beside it,
+since the call was billed. The adapter hands every abort back as an `AbortError`, the
+SDK's own `APIUserAbortError` included, and marks any failure while reading an answer
+that arrived as an `answered` `ClaudeApiError`, keeping the original as its cause. A
+status or transport error under a cancel is the cancel. `errorMessage` is the one spelling of "an `Error`'s message,
 or the thrown value as a string", in `errors.ts`, and every module that turns a thrown
 value into prose calls it.
 
@@ -854,15 +857,16 @@ value into prose calls it.
 ```ts
   } catch (error) {
     // The adapter hands every abort back as an AbortError, the SDK's own
-    // included. An answer that came back and failed validation is billed and
-    // marked `answered`; it is reported as itself even when a cancel landed
-    // beside it. Any other failure under a cancel, a status or transport
-    // error the cancel cut short, is the cancel (#401).
-    if (
-      !(error instanceof ClaudeApiError && error.answered) &&
-      (opts.signal?.aborted || isAbortError(error))
-    ) {
-      const reason = sent ? "cancelled_during_call" : "cancelled";
+    // included, and marks a failure reading an answer that arrived as
+    // `answered`. Once an answer is in, a failure is reported as itself even
+    // when a cancel landed beside it; before that, any failure under a cancel
+    // (a status or transport error the cancel cut short) is the cancel (#401).
+    const answered =
+      stage === "answered" ||
+      (error instanceof ClaudeApiError && error.answered);
+    if (!answered && (opts.signal?.aborted || isAbortError(error))) {
+      const reason =
+        stage === "started" ? "cancelled_during_call" : "cancelled";
       return { kind: "skipped", file, reason };
     }
     return {

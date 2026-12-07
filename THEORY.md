@@ -132,7 +132,7 @@ was fine.
 The corollary is `SkipReason`, a closed union of nine outcomes. Five members are
 load-bearing: `nothing_written`, `unchanged` and `cancelled_after_call` are the only skips
 that follow a **billed** call, `cancelled_during_call` one that may have been (a cancel
-after the request went out, #401), and `locked` the only one meaning "try again in a
+after the request was started, #401), and `locked` the only one meaning "try again in a
 minute".
 Which billed skip a run gets follows from what happened to each field (#390): every field
 kept or answered none is `unchanged`, one blank description or title is `nothing_written`, and a cancel
