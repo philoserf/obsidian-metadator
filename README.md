@@ -90,3 +90,7 @@ This plugin requires an Anthropic API key and transmits note content to a third-
 ## Alternatives
 
 - [Auto Classifier](https://github.com/HyeonseoNam/auto-classifier) — AI-powered tag and frontmatter generation with multiple provider support, for anyone who wants tags.
+
+## Design
+
+[Theory](THEORY.md) explains how generation works. The [architecture decision records](docs/adr/) trace how the design changed and why.
